@@ -131,7 +131,7 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
     if (e.ctrlKey && e.deltaY !== 0) {
       if (gestureScale === null && !touches.active())
-        pinch(...coords(e), Math.exp(Math.max(-1, Math.min(1, -e.deltaY * unit * 0.01))));
+        pinch(...coords(e), Math.exp(-Math.max(-400, Math.min(400, e.deltaY * unit)) * 0.001));
     } else wheel(...coords(e), -e.deltaX * unit, -e.deltaY * unit);
     e.preventDefault();
   }, { passive: false });
