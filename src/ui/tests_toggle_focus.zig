@@ -99,3 +99,41 @@ fn ringShown(t: *ui.Tester) !bool {
     };
     return red > 10;
 }
+
+const Ringed = struct {
+    name: ui.TextBuffer = .{},
+    on: bool = false,
+
+    fn view(s: *Ringed, c: *ui.Context) void {
+        ui.column(c, .{ .padding = .all(20), .gap = 16 });
+        defer ui.end(c);
+        _ = ui.button(c, "Save", .{ .variant = .primary });
+        _ = ui.textField(c, &s.name, .{ .placeholder = "name" });
+        _ = ui.toggle(c, "Wi-Fi", &s.on);
+    }
+};
+
+test "a ring with an offset goes around every focused control, a gap between" {
+    var s: Ringed = .{};
+    defer s.name.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&s, Ringed.view), .{ .width = 300, .height = 200, .scale = 1 });
+    defer t.deinit();
+    t.ctx.focus_ring = .{ .color = .hex(0xff0000), .width = 2, .offset = 2 };
+    t.frame();
+    for (0..3) |_| {
+        t.key(.tab);
+        t.settle(1);
+        const box = t.ctx.rects.get(t.ctx.focus).?;
+        const pixels = try t.render(testing.allocator);
+        defer pixels.deinit(testing.allocator);
+        // Left of the box's middle: the ring 2 to 4 points out, nothing red
+        // in the gap before it or past it.
+        const y: usize = @intFromFloat(box.y + box.h / 2);
+        const left: usize = @intFromFloat(@round(box.x));
+        for ([_]usize{ 1, 2, 3, 4, 5, 6 }, [_]bool{ false, false, true, true, false, false }) |out, want| {
+            const color = pixels.bytes[(y * pixels.width + left - out) * 4 ..][0..4];
+            try testing.expectEqual(want, color[2] > 220 and color[1] < 30 and color[0] < 30);
+        }
+    }
+}

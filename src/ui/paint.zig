@@ -306,6 +306,19 @@ fn paintNode(c: *Context, out: *std.ArrayList(metal.Instance), index: u32, clip_
             }
         }
     }
+    // After the box's own effects, so a press's scale leaves the ring be.
+    // The parent's clip holds it, as a browser's outline is held.
+    if (c.ring_id != 0 and c.ring_id == n.id) if (c.focus_ring) |ring| if (ring.offset) |offset| {
+        const out_by = offset + ring.width;
+        push(c, out, .{
+            .rect = .{ r.x - out_by, r.y - out_by, r.w + 2 * out_by, r.h + 2 * out_by },
+            .color = .{ 0, 0, 0, 0 },
+            .border_color = metal.color4(ring.color.alpha(opacity_in)),
+            .border_width = ring.width,
+            .radius = if (st.radius > 0) st.radius + out_by else out_by,
+            .clip = metal.clip4(clip_in),
+        });
+    };
     if (st.motion_blur and c.animating and !c.reduce_motion) {
         if (c.prev_rects.get(n.id)) |prev| {
             const vx = r.x - prev.x;

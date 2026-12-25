@@ -324,9 +324,13 @@ pub fn interactImpl(c: *Context, index: u32, opts: InteractOptions) ctx_mod.Inte
     // VoiceOver's activation: a click on this box, not on what is under the pointer.
     const a11y_press = id != 0 and c.input.a11y_press == id;
     const focus_visible = opts.focusable and c.focus == id and c.focus_indicated;
-    if (focus_visible and !opts.text) if (c.focus_ring) |ring| {
-        n.style.border = ring.color;
-        n.style.border_width = ring.width;
+    if (focus_visible) if (c.focus_ring) |ring| {
+        if (ring.offset != null) {
+            c.ring_id = id;
+        } else if (!opts.text) {
+            n.style.border = ring.color;
+            n.style.border_width = ring.width;
+        }
     };
     const pointer_click = released and c.input.button == .left and !(ctrl_secondary and c.input.ctrl);
     const clicked = pointer_click or a11y_press or key_press;
@@ -481,6 +485,7 @@ pub fn begin(c: *Context) void {
     c.cursor_hand = false;
     c.cursor_text = false;
     c.cursor = null;
+    c.ring_id = 0;
     c.traffic_lights = null;
     c.title_bar_insets = .{};
     c.focused_text = null;

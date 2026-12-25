@@ -52,7 +52,15 @@ pub const Input = input.Input;
 
 /// Asks for a frame from any thread (`Context.requestFrameFromAnyThread`).
 pub const Waker = struct { ctx: *anyopaque, wake: *const fn (ctx: *anyopaque) void };
-pub const FocusRing = struct { color: types.Color, width: f32 = 2 };
+pub const FocusRing = struct {
+    color: types.Color,
+    width: f32 = 2,
+    /// The gap between a focused box and the ring drawn around it, for every
+    /// focusable box, text fields too; the box keeps its own border. Null
+    /// draws the ring as the box's border, or for a control whose label
+    /// reaches its edges just outside it.
+    offset: ?f32 = null,
+};
 
 pub const Interaction = struct {
     id: u64,
@@ -263,6 +271,8 @@ pub const Context = struct {
     /// Drawn round a non-text box when its interaction has visible focus.
     /// Null leaves focus indication to the view.
     focus_ring: ?FocusRing = null,
+    /// The box `focus_ring`'s offset ring goes around this frame (0: none).
+    ring_id: u64 = 0,
     /// The key of the next box, for ids that survive reordering.
     next_key: ?[]const u8 = null,
     next_key_int: ?u64 = null,

@@ -331,7 +331,8 @@ pub fn buttonImpl(c: *Context, title: []const u8, opts: ButtonOptions) Interacti
         },
         .secondary => {
             n.style.background = th.surface.mix(th.surface_hover, hover).mix(th.border, press * 0.5);
-            if (!it.focus_visible or c.focus_ring == null) n.style.border = th.border;
+            const ringed = it.focus_visible and c.focus_ring != null and c.focus_ring.?.offset == null;
+            if (!ringed) n.style.border = th.border;
             n.style.shadow = .{ .color = th.shadow.alpha(0.5), .blur = 2, .y = 1 };
         },
         .ghost => {
@@ -420,6 +421,11 @@ pub fn toggle(c: *Context, title: []const u8, value: *bool) bool {
 fn focusRingOutside(c: *Context, i: u32, it: Interaction, radius: f32) void {
     if (!it.focus_visible) return;
     const ring = c.focus_ring orelse return;
+    // `interact` asked for the offset ring; it only needs the corners.
+    if (ring.offset != null) {
+        c.node(i).style.radius = radius;
+        return;
+    }
     const r = it.rect orelse return;
     c.node(i).style.border = null;
     const out = ring.width + 1;
