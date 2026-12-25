@@ -124,6 +124,11 @@ fn paintNode(c: *Context, out: *std.ArrayList(metal.Instance), index: u32, clip_
     const total_opacity = opacity_in * st.opacity;
     if (total_opacity <= 0.001) return;
     if ((painted.w <= 0 or painted.h <= 0) and !n.paint_escape and !selectable and c.selection.cover == null and r.w >= n.measured.w - 0.01 and r.h >= n.measured.h - 0.01) return;
+    // Out of view too: Copy takes it. A selectable box is always walked.
+    if (selectable) switch (n.content) {
+        .text => |t| @import("selection.zig").box(c, n.id, t.str),
+        else => {},
+    };
     const open_group = st.group and total_opacity < 0.999 and !c.painting_group;
     const opacity = if (open_group) 1.0 else total_opacity;
     var group_rect: [4]f32 = .{ 0, 0, 0, 0 };
@@ -449,10 +454,6 @@ fn textRunLimit(c: *Context, out: *std.ArrayList(metal.Instance), t: ctx_mod.Con
     if (y > clip4[3] or y + lh < clip4[1] or origin_x > clip4[2]) {
         if (sel) |s| if (y + lh <= c.input.mouse.y) {
             c.selection.below = .{ .id = s.id, .at = end };
-            const count: u32 = @intCast(c.selection.next_order.count());
-            if (c.selection.next_order.getOrPut(c.gpa, s.id) catch null) |g| if (!g.found_existing) {
-                g.value_ptr.* = count;
-            };
         };
         if (y > clip4[3] + skirt or y + lh < clip4[1] - skirt or origin_x > clip4[2]) return;
     }
