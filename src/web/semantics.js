@@ -7,6 +7,7 @@ const tagFor = (item, combobox) => item.role === "text_field" ? (item.password |
   containers.has(item.role) ? "div" : button.has(item.role) ? "button" : "span";
 let nextProjection = 0;
 const isEditor = node => node?.tagName === "TEXTAREA" || node?.tagName === "INPUT";
+const takesFocus = node => node?.tagName === "BUTTON" || isEditor(node);
 
 export function createSemantics(canvas, send, pickFile) {
   const prefix = `nanoui-${++nextProjection}-`;
@@ -40,6 +41,7 @@ export function createSemantics(canvas, send, pickFile) {
     if (!note) {
       note = document.createElement("span");
       note.id = `${domId(id)}-hint`;
+  let focusedId = "0";
       notes.append(note);
       descriptions.set(id, note);
     }
@@ -166,6 +168,9 @@ export function createSemantics(canvas, send, pickFile) {
         const tag = tagFor(item, combobox);
         if (node && (node.localName !== tag || (tag === "input" && (node.type === "password") !== !!item.password))) {
           node.remove();
+    // The element Zig had the focus on.
+    const held = nodes.get(BigInt(focusedId));
+    const created = new Set();
           nodes.delete(id);
           node = undefined;
         }
@@ -189,6 +194,7 @@ export function createSemantics(canvas, send, pickFile) {
         // parent must still establish the new ownership before using siblings.
         if (node !== want && (node !== active || node.parentNode !== parent))
           parent.insertBefore(node, want);
+          created.add(node);
         previous.set(parent, node);
         node.box = item.rect;
         place(node, item.rect);
@@ -277,9 +283,14 @@ export function createSemantics(canvas, send, pickFile) {
       if (isEditor(nextEditor)) {
         place(nextEditor, focused.rect);
         if (owned && document.activeElement !== nextEditor) nextEditor.focus({ preventScroll: true });
-      } else if (owned && (active === editor || document.activeElement !== active)) {
-        const restore = nodes.get(BigInt(snapshot.focused_id)) ?? canvas;
-        restore.focus({ preventScroll: true });
+      } else if (owned) {
+        // Return and Space press the DOM's focused element, so it goes where
+        // Zig's focus goes. What cannot take it leaves the canvas the keys.
+        const lost = active === editor || document.activeElement !== active;
+        if (lost || (moved && (takesFocus(target) || document.activeElement === held))) {
+          const next = takesFocus(target) ? target : canvas;
+          if (document.activeElement !== next) next.focus({ preventScroll: true });
+        }
       }
       editor = nextEditor;
       if (snapshot.announcement) live.textContent = snapshot.announcement;
@@ -300,6 +311,10 @@ export function createSemantics(canvas, send, pickFile) {
   // browser still treats the event as a user gesture (iOS shows its
   // keyboard only then).
   function editorAt(x, y) {
+      const now = snapshot.focused_id ?? "0";
+      const target = nodes.get(BigInt(now));
+      const moved = now !== focusedId || created.has(target);
+      focusedId = now;
     for (const node of nodes.values()) {
       const r = node.box;
       if (isEditor(node) && node.getAttribute("aria-disabled") !== "true" && r &&
