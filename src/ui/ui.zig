@@ -483,6 +483,7 @@ test {
     _ = @import("tests_cursor.zig");
     _ = @import("tests_access_roles.zig");
     _ = @import("tests_textfield_shape.zig");
+    _ = @import("tests_reveal.zig");
     // CoreText's fast path, on macOS.
     if (!@import("text.zig").portable) {
         _ = @import("shaper.zig");

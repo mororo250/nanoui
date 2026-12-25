@@ -411,3 +411,83 @@ pub fn revealCaret(c: *Context, bottom: f32) bool {
     }
     return false;
 }
+
+/// Scrolls what holds the box the keyboard has just moved to, so it shows: a
+/// browser does the same for its own controls. A click moves the focus to what
+/// is in view, so nothing moves under the pointer. True when something
+/// scrolled: lay out again. Rows a virtual list has not built are not reached.
+pub fn revealFocus(c: *Context) bool {
+    if (c.focus == c.revealed_focus) return false;
+    c.revealed_focus = c.focus;
+    if (c.focus == 0) return false;
+    const at: u32 = for (c.nodes.items, 0..) |n, i| {
+        if (n.id == c.focus) break @intCast(i);
+    } else return false;
+    // Partly in view, only the keyboard asks for the rest.
+    if (!c.focus_indicated and !clippedOut(c, at)) return false;
+    return reveal(c, c.focus);
+}
+
+/// Scrolls the boxes around `id` until it is inside them, as far as they
+/// go. True when one scrolled: draw another frame.
+pub fn reveal(c: *Context, id: u64) bool {
+    var i: u32 = none;
+    for (c.nodes.items, 0..) |n, k| if (n.id == id) {
+        i = @intCast(k);
+        break;
+    };
+    if (i == none) return false;
+    var r = c.nodes.items[i].rect;
+    var scrolled = false;
+    i = c.nodes.items[i].parent;
+    while (i != none and i < c.nodes.items.len) : (i = c.nodes.items[i].parent) {
+        const n = c.nodes.items[i];
+        if (n.style.scroll_x) {
+            // The next layout keeps it within the content.
+            const now = c.scroll_x.get(n.id) orelse 0;
+            const want = @max(0, now + offsetInto(n.rect.x, n.rect.w, r.x, r.w));
+            if (@abs(want - now) > 0.5) {
+                c.setScroll(n.id, .x, want);
+                r.x -= want - now;
+                scrolled = true;
+            }
+        }
+        if (!n.style.scroll) continue;
+        const max = c.scroll_max.get(n.id) orelse 0;
+        const s = c.scroll.getOrPut(c.gpa, n.id) catch return scrolled;
+        if (!s.found_existing) s.value_ptr.* = 0;
+        const now = s.value_ptr.*;
+        const want = std.math.clamp(now + offsetInto(n.rect.y, n.rect.h, r.y, r.h), 0, @max(0, max));
+        if (@abs(want - now) <= 0.5) continue;
+        s.value_ptr.* = want;
+        r.y -= want - now;
+        scrolled = true;
+    }
+    return scrolled;
+}
+
+/// How far a view scrolls on to hold a span: 0 when it already does.
+fn offsetInto(view: f32, view_len: f32, at: f32, len: f32) f32 {
+    const margin: f32 = 8;
+    if (at < view + margin) return at - view - margin;
+    const over = at + len + margin - (view + view_len);
+    return if (over > 0) @min(over, at - view - margin) else 0;
+}
+
+fn clippedOut(c: *const Context, index: u32) bool {
+    const nodes = c.nodes.items;
+    var rect = nodes[index].rect;
+    var at = index;
+    while (nodes[at].parent != none and nodes[at].parent < at) {
+        at = nodes[at].parent;
+        const p = nodes[at];
+        if (p.style.scroll or p.style.scroll_x or p.style.clip) rect = rect.intersect(p.rect);
+    }
+    return rect.w <= 0 or rect.h <= 0;
+}
+
+test "a span out of view scrolls just into it" {
+    try std.testing.expectEqual(@as(f32, 0), offsetInto(100, 300, 200, 40));
+    try std.testing.expectEqual(@as(f32, 48), offsetInto(100, 300, 400, 40));
+    try std.testing.expectEqual(@as(f32, -68), offsetInto(100, 300, 40, 40));
+}

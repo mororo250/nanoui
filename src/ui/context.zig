@@ -340,6 +340,8 @@ pub const Context = struct {
     motion: @import("motion.zig").State = .{},
     /// The system's Reduce Motion: springs, tweens and `animate` are their target.
     reduce_motion: bool = false,
+    /// The focus `scroll.revealFocus` last looked at.
+    revealed_focus: u64 = 0,
     /// Horizontal offsets of `scroll_x` boxes, by id.
     scroll_x: std.AutoHashMapUnmanaged(u64, f32) = .empty,
     truncates: std.AutoHashMapUnmanaged(u64, text.Cut) = .empty,

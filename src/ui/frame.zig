@@ -110,6 +110,11 @@ pub fn run(c: *Context, view: View, ts: *text.TextSystem, instances: *std.ArrayL
     c.scroll_moved.clearRetainingCapacity();
     _ = layout.measure(c, 0, size.w);
     layout.arrange(c, 0, .{ .w = size.w, .h = size.h });
+    // The box the keyboard moved to is scrolled into view, and placed again.
+    if (@import("scroll.zig").revealFocus(c)) {
+        _ = layout.measure(c, 0, size.w);
+        layout.arrange(c, 0, .{ .w = size.w, .h = size.h });
+    }
     if (c.pixel_snap) layout.snapToPixels(c);
     c.work.layouts += 1;
     std.mem.swap(@TypeOf(c.rects), &c.prev_rects, &c.rects);

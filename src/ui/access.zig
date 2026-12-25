@@ -296,6 +296,28 @@ pub fn within(c: *const Context, index: u32, root: u32) bool {
     return false;
 }
 
+/// Whether box `index` takes the keyboard and only scrolling keeps it from
+/// view: scrolling what holds it would show it.
+fn scrollReaches(c: *const Context, index: u32) bool {
+    const nodes = c.nodes.items;
+    // A finished frame's ids have moved to `last_focusable_ids`.
+    const ids = if (c.building) c.focusable_ids.items else c.last_focusable_ids.items;
+    if (std.mem.indexOfScalar(u64, ids, nodes[index].id) == null) return false;
+    var rect = nodes[index].rect;
+    if (rect.w <= 0 or rect.h <= 0) return false;
+    var at = index;
+    while (nodes[at].style.layer <= 0 and nodes[at].parent != ctx_mod.none and nodes[at].parent < at) {
+        at = nodes[at].parent;
+        const p = nodes[at];
+        if (p.style.scroll) rect.y = std.math.clamp(rect.y, p.rect.y, @max(p.rect.y, p.rect.y + p.rect.h - rect.h));
+        if (p.style.scroll_x) rect.x = std.math.clamp(rect.x, p.rect.x, @max(p.rect.x, p.rect.x + p.rect.w - rect.w));
+        if (p.style.scroll or p.style.scroll_x or p.style.clip) rect = intersect(rect, p.rect);
+        if (rect.w <= 0 or rect.h <= 0) return false;
+    }
+    const seen = intersect(.{ .x = 0, .y = 0, .w = c.size.w, .h = c.size.h }, rect);
+    return seen.w > 0 and seen.h > 0;
+}
+
 /// Progress values are queried from the current element. Changing the
 /// percentage is not a layout change, but becoming determinate is.
 pub fn hashLayoutValue(h: *std.hash.Wyhash, element: Element) void {
@@ -377,12 +399,15 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             // A live region is published while still empty, so that what comes
             // to it is a change.
             const live = it.role == .status or it.role == .alert;
-            if (!live and (vis.w <= 0 or vis.h <= 0 or behind)) continue;
+            // Scrolled out of view, the keyboard still goes to it; the empty
+            // rectangle keeps the pointer from it.
+            const unseen = vis.w <= 0 or vis.h <= 0;
+            if (!live and (behind or (unseen and !scrollReaches(c, @intCast(i))))) continue;
             // A text field's child text is its typed value (or password bullets),
             // never its accessible name; when it has no placeholder, let a caption
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
-            if (label.len == 0 and !live) label = takeCaption(out, vis);
+            if (label.len == 0 and !live and !unseen) label = takeCaption(out, vis);
             try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search });
             // Only a published container is named: the rows of one clipped out
             // of view stand alone (or in the container around it).
@@ -394,7 +419,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             const label = try textOf(c, arena, @intCast(i));
             if (label.len == 0) continue;
             f.claimed = true;
-            if (vis.w <= 0 or vis.h <= 0 or behind) continue;
+            if (behind or ((vis.w <= 0 or vis.h <= 0) and !scrollReaches(c, @intCast(i)))) continue;
             try out.append(arena, .{ .id = n.id, .role = .button, .label = label, .rect = vis, .container = container, .implied = true });
             continue;
         }
