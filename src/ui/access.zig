@@ -344,6 +344,8 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             if (!live and (vis.w <= 0 or vis.h <= 0)) continue;
             // A text field's child text is its typed value (or password bullets),
             // never its accessible name; when it has no placeholder, let a caption
+        // Painted over the page, past every parent's clip.
+        if (n.style.layer > 0) clip = view;
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
             if (label.len == 0 and !live) label = takeCaption(out, vis);
