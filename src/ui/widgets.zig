@@ -315,6 +315,7 @@ pub fn buttonImpl(c: *Context, title: []const u8, opts: ButtonOptions) Interacti
     var it = c.interact(i, .{ .focusable = opts.focusable and !opts.disabled });
     c.addA11y(i, .button, if (title.len > 0) title else opts.icon, "", false, !opts.disabled);
     if (opts.disabled) {
+        if (it.hovered) c.cursor = .not_allowed;
         it.clicked = false;
         it.hovered = false;
         it.pressed = false;
