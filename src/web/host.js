@@ -67,11 +67,11 @@ export function createHost(canvas, options = {}) {
           else if (event[0] === "key") runtime.exports.nanoui_web_key(...event.slice(1));
           else if (event[0] === "access") runtime.exports.nanoui_web_access(...event.slice(1));
           else if (event[0] === "text") {
-            const [, id, bytes, cut] = event;
+            const [, id, bytes, kind] = event;
             if (bytes.length <= 65536) {
               const e = runtime.exports;
               new Uint8Array(e.memory.buffer, e.nanoui_web_text_buffer(), bytes.length).set(bytes);
-              e.nanoui_web_text(id, bytes.length, cut);
+              e.nanoui_web_text(id, bytes.length, kind);
             }
           } else runtime.exports.nanoui_web_pointer(...event);
           if (event[0] !== 0 && !(event[0] === "key" && event[1] === 3)) break;

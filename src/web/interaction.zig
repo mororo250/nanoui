@@ -97,11 +97,12 @@ export fn nanoui_web_text_buffer() [*]u8 {
     return &text_bytes;
 }
 
-export fn nanoui_web_text(id: u64, len: usize, cut: bool) void {
+/// `kind`: 0 typed, 1 cut, 2 pasted.
+export fn nanoui_web_text(id: u64, len: usize, kind: u32) void {
     const s = web.active orelse return;
     const f = s.ctx.focused_text orelse return;
     if (s.ctx.focus != id or f.id != id or len > text_bytes.len) return;
-    if (cut) {
+    if (kind == 1) {
         const lo = @min(f.anchor, f.caret);
         const hi = @max(f.anchor, f.caret);
         if (s.ctx.focused_password or hi > f.text.len or lo == hi or
@@ -111,6 +112,8 @@ export fn nanoui_web_text(id: u64, len: usize, cut: bool) void {
         const bytes = text_bytes[0..len];
         if (!std.unicode.utf8ValidateSlice(bytes) or len == 0) return;
         s.text_op[0] = .{ .insert = bytes };
+        // Its own undo step.
+        if (kind == 2) s.ctx.paste_op = true;
     }
     s.ctx.input.ops = &s.text_op;
     s.ctx.input.ops_field = id;

@@ -59,11 +59,12 @@ export function createSemantics(canvas, send, pickFile) {
       width: `${Math.max(1, rect.w)}px`, height: `${Math.max(1, rect.h)}px`,
     });
   };
-  const sendText = (id, value) => {
+  // `kind`: 0 typed, 1 cut, 2 pasted.
+  const sendText = (id, value, kind = 0) => {
     // Encode at delivery to keep the reusable WASM buffer scoped to one frame.
     if (!value || value.length > 65536) return;
     const bytes = encoder.encode(value);
-    if (bytes.length <= 65536) send(["text", id, bytes, false]);
+    if (bytes.length <= 65536) send(["text", id, bytes, kind]);
   };
   function create(item, id, tag) {
     const password = item.password;
@@ -102,10 +103,13 @@ export function createSemantics(canvas, send, pickFile) {
       node.addEventListener("compositionend", e => {
         composing = false;
         node.style.opacity = "0";
+      // Zig's focus, or the DOM's before a frame has passed it on: the
+      // events reach Zig in order, and it drops what is not its field's.
+      const takes = () => focused?.id === id || document.activeElement === node;
         node.style.minWidth = "";
         // A password's too. The browser keeps input methods out of one itself:
         // what still composes there is a dead key's letter.
-        if (focused?.id === id) sendText(id, e.data);
+        if (takes()) sendText(id, e.data);
         node.value = "";
       });
       node.addEventListener("blur", () => {
@@ -117,12 +121,12 @@ export function createSemantics(canvas, send, pickFile) {
       node.addEventListener("input", e => {
         if (composing || e.isComposing) return;
         // compositionend sent what an input method made; Firefox says so again.
-        if (focused?.id === id && e.inputType !== "insertFromComposition" && e.inputType !== "insertCompositionText")
+        if (takes() && e.inputType !== "insertFromComposition" && e.inputType !== "insertCompositionText")
           sendText(id, e.data ?? node.value);
         node.value = "";
       });
       node.addEventListener("paste", e => {
-        if (focused?.id !== id || !e.clipboardData) return;
+        if (!takes() || !e.clipboardData) return;
         e.preventDefault();
         sendText(id, e.clipboardData.getData("text/plain"));
       });
