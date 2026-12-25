@@ -25,6 +25,8 @@ pub const Options = struct {
     /// No box of its own (border, fill, focus ring): for a field inside a
     /// larger frame, as a chat composer.
     bare: bool = false,
+    /// The box's corners.
+    radius: f32 = 8,
     /// The editing keys: the system's, Emacs's or Vim's (keymap.zig).
     keys: keymap.Keymap = .system,
     /// The selection's fill (the accent at .28 when null) and the caret's

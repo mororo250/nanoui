@@ -292,7 +292,17 @@ pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Optio
     }
 }
 
-const bullets = "••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••••";
+const bullet = "\u{2022}";
+
+/// What is drawn: `s`, or for a password one bullet per character, in the
+/// frame's memory.
+fn shownOf(c: *Context, s: []const u8, password: bool) []const u8 {
+    if (!password) return s;
+    const count = std.unicode.utf8CountCodepoints(s) catch s.len;
+    const out = c.alloc().alloc(u8, count * bullet.len) catch return "";
+    for (0..count) |k| @memcpy(out[k * bullet.len ..][0..bullet.len], bullet);
+    return out;
+}
 
 pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
     const th = c.theme;
@@ -306,7 +316,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         .padding = .xy(pad_x, pad_y),
         // A bare field sits in its app's frame: with no box of its own, a
         // rounded clip would only cut the caret at its first and last line.
-        .radius = if (opts.bare) 0 else 8,
+        .radius = if (opts.bare) 0 else opts.radius,
         .background = if (opts.bare) null else th.surface,
         .border = if (opts.bare) null else th.border,
         .align_items = if (multi) .start else .center,
@@ -355,14 +365,6 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
     };
     const caret_before = .{ e.caret, e.anchor, buffer.text().len };
 
-    // What is drawn: bullets for passwords, one per character.
-    const shownOf = struct {
-        fn f(s: []const u8, password: bool, buf: []const u8) []const u8 {
-            if (!password) return s;
-            const count = std.unicode.utf8CountCodepoints(s) catch s.len;
-            return buf[0..@min(count * 3, buf.len)];
-        }
-    }.f;
     const shownIndex = lines_mod.shownIndex;
 
     if (it.right_clicked) c.text_menu = true;
@@ -379,7 +381,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
                 const at = if (multi)
                     lines_mod.indexAtPoint(c, buffer.text(), style, lines_mod.layout(c, buffer.text(), style, wrap_w), local_x, local_y, lh_, word)
                 else blk: {
-                    const idx = textedit.pointerIndex(c, shownOf(buffer.text(), opts.password, bullets), style, local_x, word);
+                    const idx = textedit.pointerIndex(c, shownOf(c, buffer.text(), opts.password), style, local_x, word);
                     break :blk if (opts.password) lines_mod.byteOfCodepoint(buffer.text(), idx / 3) else idx;
                 };
                 if (pressed) textedit.pointerSelect(c, e, buffer.text(), at, multi) else textedit.pointerDrag(c, e, buffer.text(), at, multi);
@@ -482,7 +484,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         }
         return result;
     }
-    const shown = shownOf(s, opts.password, bullets);
+    const shown = shownOf(c, s, opts.password);
     const lh = c.text.lineHeight(style);
     const caret_x = c.text.caretX(shown, style, shownIndex(s, opts.password, e.caret));
     // Keep the caret in view.
