@@ -26,6 +26,10 @@ const Item = struct {
     /// An option's 1-based place among its listbox's options, and their count.
     position: u32,
     set_size: u32,
+    expanded: ?bool,
+    invalid: bool,
+    /// What describes the element.
+    hint: []const u8,
 };
 const Focus = struct {
     id: u64,
@@ -63,6 +67,9 @@ pub fn publish(s: *web.Surface) void {
         .active_descendant = el.active_descendant,
         .position = el.position,
         .set_size = el.set_size,
+        .expanded = el.expanded,
+        .invalid = el.invalid,
+        .hint = el.hint,
     };
     s.files.discardStale(s.gpa);
     const focused: ?Focus = if (s.ctx.focused_text) |f| blk: {
@@ -121,7 +128,7 @@ export fn nanoui_web_access(id: u64, activate: bool) void {
         if (item.id != id or !item.enabled) continue;
         switch (item.role) {
             .text_field => if (activate) return,
-            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .link => {},
+            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .link => {},
             else => return,
         }
         if (activate) {

@@ -531,6 +531,7 @@ pub const Context = struct {
     pub const startsWindowDrag = hooks.startsWindowDrag;
     pub const framePartAt = hooks.framePartAt;
     pub const addA11y = hooks.addA11y;
+    pub const shownCursor = hooks.shownCursor;
     pub const adjustable = hooks.adjustable;
     pub const a11yStep = hooks.a11yStep;
     pub const a11yPress = hooks.a11yPress;

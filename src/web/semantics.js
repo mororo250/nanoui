@@ -1,7 +1,8 @@
 // DOM projection of the current Zig frame. The canvas owns layout and paint.
-const button = new Set(["button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "link"]);
-const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar" };
-const containers = new Set(["list", "listbox"]);
+const button = new Set(["button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "menu_item", "link"]);
+const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", dialog: "dialog", status: "status", alert: "alert" };
+const containers = new Set(["list", "listbox", "menu", "dialog"]);
+const liveRegions = new Set(["status", "alert"]);
 const tagFor = (item, combobox) => item.role === "text_field" ? (item.password || combobox ? "input" : "textarea") :
   containers.has(item.role) ? "div" : button.has(item.role) ? "button" : "span";
 let nextProjection = 0;
@@ -15,13 +16,36 @@ export function createSemantics(canvas, send, pickFile) {
   const live = document.createElement("span");
   live.setAttribute("role", "status");
   live.style.cssText = "position:fixed;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)";
-  root.append(live);
+  // Holds what `aria-describedby` points at. Before `live`, so that placing
+  // the elements after it leaves it be.
+  const notes = document.createElement("div");
+  notes.hidden = true;
+  root.append(notes, live);
   canvas.after(root);
+  const descriptions = new Map();
   const nodes = new Map();
   const fileButtons = new Map();
   let lastJson, focused, editor;
   let reconciling = false;
   const encoder = new TextEncoder();
+
+  const describe = (node, id, text) => {
+    let note = descriptions.get(id);
+    if (!text) {
+      note?.remove();
+      descriptions.delete(id);
+      node.removeAttribute("aria-describedby");
+      return;
+    }
+    if (!note) {
+      note = document.createElement("span");
+      note.id = `${domId(id)}-hint`;
+      notes.append(note);
+      descriptions.set(id, note);
+    }
+    if (note.textContent !== text) note.textContent = text;
+    node.setAttribute("aria-describedby", note.id);
+  };
 
   // `box` is the control's area; `anchor` is where its node sits, which for
   // the focused editor is the caret, so IME candidates appear beside it.
@@ -150,7 +174,7 @@ export function createSemantics(canvas, send, pickFile) {
           nodes.set(id, node);
           root.append(node);
         }
-        // A list's or listbox's elements live inside its node.
+        // A container's elements live inside its node.
         const list = item.container && item.container !== "0" ? nodes.get(BigInt(item.container)) : null;
         const parent = list?.tagName === "DIV" ? list : root;
         if (list && parent === list) {
@@ -178,7 +202,10 @@ export function createSemantics(canvas, send, pickFile) {
         }
         if (node.tagName === "SPAN") {
           if (node.textContent !== item.label) node.textContent = item.label;
-          if (item.header) {
+          if (liveRegions.has(item.role)) {
+            node.setAttribute("role", item.role);
+            node.removeAttribute("aria-level");
+          } else if (item.header) {
             node.setAttribute("role", "heading");
             node.setAttribute("aria-level", String(item.level || 2));
           } else {
@@ -187,6 +214,8 @@ export function createSemantics(canvas, send, pickFile) {
           }
         } else {
           if (node.getAttribute("aria-label") !== item.label) node.setAttribute("aria-label", item.label);
+          if (item.invalid) node.setAttribute("aria-invalid", "true");
+          else node.removeAttribute("aria-invalid");
           // aria-disabled keeps disabled controls in screen-reader navigation;
           // Zig ignores actions on them.
           if (item.enabled) node.removeAttribute("aria-disabled");
@@ -218,7 +247,8 @@ export function createSemantics(canvas, send, pickFile) {
             node.setAttribute("aria-expanded", String(!!controls));
             node.setAttribute("aria-autocomplete", "list");
           } else {
-            node.removeAttribute("aria-expanded");
+            if (item.expanded == null) node.removeAttribute("aria-expanded");
+            else node.setAttribute("aria-expanded", String(item.expanded));
             node.removeAttribute("aria-autocomplete");
           }
           if (controls) node.setAttribute("aria-controls", domId(BigInt(controls.id)));
@@ -230,11 +260,17 @@ export function createSemantics(canvas, send, pickFile) {
           else node.removeAttribute("tabindex");
         }
       }
+      for (const item of snapshot.items) {
+        const id = BigInt(item.id);
+        describe(nodes.get(id), id, item.hint);
+      }
       for (const [list, kinds] of lists) if (kinds.has("tab") && list.getAttribute("role") === "group") list.setAttribute("role", "tablist");
       for (const [id, node] of nodes) if (!ids.has(id)) {
         node.remove();
         nodes.delete(id);
         fileButtons.delete(id);
+        descriptions.get(id)?.remove();
+        descriptions.delete(id);
       }
       focused = snapshot.focus ? { ...snapshot.focus, id: BigInt(snapshot.focus.id) } : null;
       const nextEditor = focused ? nodes.get(focused.id) : null;

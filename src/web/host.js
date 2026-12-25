@@ -6,6 +6,10 @@ import { createSemantics } from "./semantics.js";
 // about once a second, and give up on a GPU that keeps failing.
 const restoreMs = 5000;
 
+// CSS for each of Zig's `Cursor` values, in their order. A custom cursor's
+// pixels do not cross to the page.
+const cursors = ["default", "pointer", "text", "col-resize", "row-resize", "grab", "grabbing", "not-allowed", "crosshair", "default"];
+
 // Canvas lifecycle and event delivery. Applications opt in to keyboard
 // events so they can keep the browser's own shortcuts where appropriate.
 // Characters no registered font has are drawn with the browser's fonts.
@@ -391,6 +395,10 @@ export function createHost(canvas, options = {}) {
         // Zig wrote opaque RGBA; ImageData can view WASM memory directly.
         const pixels = new Uint8ClampedArray(runtime.exports.memory.buffer, ptr, width * height * 4);
         context.putImageData(new ImageData(pixels, width, height), 0, 0);
+      },
+      set_cursor(cursor) {
+        // An OffscreenCanvas in a Worker has no style of its own.
+        if (canvas.style && canvas.style.cursor !== cursors[cursor]) canvas.style.cursor = cursors[cursor];
       },
       prefers_dark: () => Number(!!globalThis.matchMedia?.("(prefers-color-scheme: dark)").matches),
       page_theme(dark, r, g, b, alpha) {

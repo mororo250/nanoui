@@ -2,6 +2,7 @@ import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { checkGalleryKeyboard } from './gallery_keyboard.mjs';
 import { checkPinchCurve } from './input_browser.mjs';
+import { checkRolesAndCursor } from './a11y_browser.mjs';
 import { checkSemantics } from './semantics_browser.mjs';
 import { checkWebGL } from './webgl_browser.mjs';
 import { checkWorker } from './worker_browser.mjs';
@@ -202,6 +203,7 @@ try {
   await checkWebGL(browser, host.url, errors);
   await checkSemantics(browser, host.url, errors);
   await checkPinchCurve(browser, host.url, errors);
+  await checkRolesAndCursor(browser, host.url, errors);
   const closing = await context.newPage();
   closing.on('pageerror', e => errors.push(e.message));
   await closing.goto(host.url + '/counter.html');

@@ -19,6 +19,7 @@ extern "nanoui_web" fn cpu_backend() bool;
 extern "nanoui_web" fn webgl_backend() bool;
 extern "nanoui_web" fn present_cpu(ptr: [*]const u8, width: u32, height: u32) void;
 extern "nanoui_web" fn prefers_dark() bool;
+extern "nanoui_web" fn set_cursor(cursor: u32) void;
 extern "nanoui_web" fn page_theme(dark: bool, r: f32, g: f32, b: f32, alpha: f32) void;
 extern "nanoui_web" fn glyph_measure(text: [*]const u8, len: usize, size: f32) f32;
 extern "nanoui_web" fn glyph_box(text: [*]const u8, len: usize, px: f32, out: *[4]f32) bool;
@@ -147,6 +148,7 @@ pub const Surface = struct {
             const color = look.background;
             page_theme(look.dark, color.r, color.g, color.b, color.a);
         }
+        set_cursor(@backingInt(s.ctx.shownCursor()));
         const after_start = now_ms();
         if (s.after_frame) |f| if (f(s.after_frame_ctx, s)) {
             s.dirty = true;

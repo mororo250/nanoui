@@ -444,6 +444,10 @@ pub fn roleName(role: access.Role, header: bool) []const u8 {
         .link => "AXLink",
         .listbox => "AXList",
         .option => "AXRow",
+        .menu => "AXMenu",
+        .menu_item => "AXMenuItem",
+        .dialog => "AXGroup",
+        .status, .alert => "AXStaticText",
     };
 }
 

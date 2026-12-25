@@ -352,6 +352,12 @@ pub fn interactImpl(c: *Context, index: u32, opts: InteractOptions) ctx_mod.Inte
     };
 }
 
+/// The cursor this frame asks the platform for: the view's own, else what
+/// is under the pointer.
+pub fn shownCursor(c: *const Context) ctx_mod.Cursor {
+    return c.cursor orelse if (c.cursor_text) .text else if (c.cursor_hand) .hand else .arrow;
+}
+
 /// Return or Space, without ⌘ ⌃ ⌥, as a key, typed text or the shortcut
 /// offered first: taken, it goes no further.
 fn keyActivate(c: *Context) bool {

@@ -1,0 +1,74 @@
+//! Menus, dialogs, live text and the states a form needs.
+const std = @import("std");
+const testing = std.testing;
+const ui = @import("ui.zig");
+
+const Form = struct {
+    name: ui.TextBuffer = .{},
+    said: []const u8 = "",
+
+    fn view(f: *Form, c: *ui.Context) void {
+        const root = ui.div(c).column().sizeFull().p(8).gap(4);
+        defer root.end();
+        const opener = ui.div(c).w(80).h(24).control();
+        ui.label(c, "File");
+        ui.access.describe(c, opener.index, .{ .role = .menu_button, .label = "File", .expanded = true });
+        opener.end();
+        {
+            const menu = ui.div(c).column().w(120);
+            defer menu.end();
+            ui.access.describe(c, menu.index, .{ .role = .menu, .label = "File menu" });
+            const item = ui.div(c).h(24).control();
+            defer item.end();
+            ui.label(c, "Save");
+            ui.access.describe(c, item.index, .{ .role = .menu_item, .label = "Save" });
+        }
+        {
+            const dialog = ui.div(c).column().w(200);
+            defer dialog.end();
+            ui.access.describe(c, dialog.index, .{ .role = .dialog, .label = "Discard changes" });
+            _ = ui.textField(c, &f.name, .{ .placeholder = "Name" });
+            const field = c.a11y_items.items[c.a11y_items.items.len - 1].id;
+            ui.access.state(c, field, .{ .invalid = true, .hint = "A name is needed" });
+        }
+        ui.label(c, "Before the status");
+        const status = ui.div(c);
+        defer status.end();
+        ui.access.describe(c, status.index, .{ .role = .status });
+        if (f.said.len > 0) ui.label(c, f.said);
+    }
+};
+
+test "a menu, a dialog, an invalid field and a status are told apart, with their states" {
+    var f: Form = .{};
+    defer f.name.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&f, Form.view), .{ .width = 320, .height = 300 });
+    defer t.deinit();
+
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    var items: std.ArrayList(ui.access.Element) = .empty;
+    try ui.access.tree(&t.ctx, arena.allocator(), &items);
+    const e = items.items;
+    const roles = [_]ui.access.Role{ .menu_button, .menu, .menu_item, .dialog, .text_field, .static_text, .status };
+    try testing.expectEqual(roles.len, e.len);
+    for (e, roles) |element, role| try testing.expectEqual(role, element.role);
+    try testing.expectEqual(true, e[0].expanded);
+    try testing.expectEqual(null, e[2].expanded);
+    try testing.expectEqual(e[1].id, e[2].container);
+    try testing.expectEqual(e[3].id, e[4].container);
+    try testing.expect(e[4].invalid and !e[2].invalid);
+    try testing.expectEqualStrings("A name is needed", e[4].hint);
+    // Empty, it is there all the same and takes no caption for its text.
+    try testing.expectEqualStrings("", e[6].label);
+    try testing.expectEqualStrings("Before the status", e[5].label);
+
+    f.said = "Saved";
+    t.frame();
+    items.clearRetainingCapacity();
+    try ui.access.tree(&t.ctx, arena.allocator(), &items);
+    try testing.expectEqual(roles.len, items.items.len);
+    try testing.expectEqualStrings("Saved", items.items[6].label);
+    try testing.expectEqual(e[6].id, items.items[6].id);
+}

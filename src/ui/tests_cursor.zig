@@ -181,3 +181,32 @@ test "a right-click keeps the focus where it was" {
     t.secondaryClick(400, 190);
     try testing.expectEqual(before, t.ctx.focus);
 }
+
+const Splitter = struct {
+    fn view(_: *Splitter, c: *ui.Context) void {
+        const root = ui.div(c).column().sizeFull().p(10).gap(10);
+        defer root.end();
+        const bar = ui.div(c).w(100).h(8);
+        if (c.interact(bar.index, .{}).hovered) c.cursor = .resize_left_right;
+        bar.end();
+        _ = ui.button(c, "Save", .{});
+    }
+};
+
+test "the frame asks for one cursor: the view's own, else the pointer's" {
+    var s: Splitter = .{};
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&s, Splitter.view), .{ .width = 200, .height = 100 });
+    defer t.deinit();
+    t.settle(1);
+    t.moveTo(50, 14);
+    t.settle(1);
+    try testing.expectEqual(ui.Cursor.resize_left_right, t.ctx.shownCursor());
+    const save = t.findText("Save").?;
+    t.moveTo(save.x + 2, save.y + 2);
+    t.settle(1);
+    try testing.expectEqual(ui.Cursor.hand, t.ctx.shownCursor());
+    t.moveTo(190, 90);
+    t.settle(1);
+    try testing.expectEqual(ui.Cursor.arrow, t.ctx.shownCursor());
+}

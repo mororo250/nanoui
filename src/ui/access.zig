@@ -21,10 +21,12 @@ pub const Document = document_mod.Document;
 pub const Paragraph = document_mod.Paragraph;
 pub const document = document_mod.publish;
 
+/// `menu` holds `menu_item`s and `dialog` what a dialog shows. `status` and
+/// `alert` are live text: a change of what is inside them is read out.
 /// `listbox` holds a picker's results and `option` is one of them. Like a
 /// `list`, a listbox does not swallow what is inside it (`holdsElements`): its
 /// options (and any headings among them) are published as its children.
-pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator };
+pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert };
 
 pub const Item = struct {
     id: u64,
@@ -57,6 +59,10 @@ pub const Item = struct {
     /// 0 derives it from the options drawn, in view or scrolled out of it.
     position: u32 = 0,
     set_size: u32 = 0,
+    /// Whether what this element opens is open. Null when it opens nothing.
+    expanded: ?bool = null,
+    /// The field's value is refused.
+    invalid: bool = false,
 };
 
 /// What the system asks for, set by the platform before each frame, and
@@ -158,7 +164,28 @@ pub const Describe = struct {
     controls: u64 = 0,
     position: u32 = 0,
     set_size: u32 = 0,
+    /// See `Item.expanded` and `Item.invalid`.
+    expanded: ?bool = null,
+    invalid: bool = false,
 };
+
+pub const State = struct {
+    expanded: ?bool = null,
+    invalid: bool = false,
+    /// What describes the element: a field's hint or error.
+    hint: []const u8 = "",
+};
+
+/// The states of element `id`, which a widget registered itself (a text
+/// field, a button). Call it after the widget, in the same frame.
+pub fn state(c: *Context, id: u64, s: State) void {
+    for (c.a11y_items.items) |*it| if (it.id == id and !it.hidden) {
+        it.expanded = s.expanded;
+        it.invalid = s.invalid;
+        if (s.hint.len > 0) it.hint = c.alloc().dupe(u8, s.hint) catch s.hint;
+        return;
+    };
+}
 
 /// Box `index` as one element, labeled so (its text when `label` is
 /// empty); what is inside it is read as part of it. A container role
@@ -178,6 +205,8 @@ pub fn describe(c: *Context, index: u32, d: Describe) void {
     it.controls = d.controls;
     it.position = d.position;
     it.set_size = d.set_size;
+    it.expanded = d.expanded;
+    it.invalid = d.invalid;
 }
 
 /// Box `field_id` (a picker's query) operates listbox `listbox_id`: the
@@ -231,6 +260,9 @@ pub const Element = struct {
     /// An option's 1-based place among its listbox's options, and their count.
     position: u32 = 0,
     set_size: u32 = 0,
+    /// See `Item.expanded` and `Item.invalid`.
+    expanded: ?bool = null,
+    invalid: bool = false,
 };
 
 /// Progress values are queried from the current element. Changing the
@@ -306,13 +338,16 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
                 count.* += 1;
                 break :place count.*;
             } else 0;
-            if (vis.w <= 0 or vis.h <= 0) continue;
+            // A live region is published while still empty, so that what comes
+            // to it is a change.
+            const live = it.role == .status or it.role == .alert;
+            if (!live and (vis.w <= 0 or vis.h <= 0)) continue;
             // A text field's child text is its typed value (or password bullets),
             // never its accessible name; when it has no placeholder, let a caption
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
-            if (label.len == 0) label = takeCaption(out, vis);
-            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size });
+            if (label.len == 0 and !live) label = takeCaption(out, vis);
+            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid });
             // Only a published container is named: the rows of one clipped out
             // of view stand alone (or in the container around it).
             if (holds) containers[i] = it.id;
@@ -362,7 +397,10 @@ fn relate(els: []Element, counts: *const std.AutoHashMapUnmanaged(u64, u32)) voi
 /// A role whose element does not claim what is inside it: its rows, tabs and
 /// headings stay elements of their own, each naming it as its `container`.
 pub fn holdsElements(role: Role) bool {
-    return role == .list or role == .listbox;
+    return switch (role) {
+        .list, .listbox, .menu, .dialog => true,
+        else => false,
+    };
 }
 
 /// The text just before an unlabeled control on its line ("Volume" left
