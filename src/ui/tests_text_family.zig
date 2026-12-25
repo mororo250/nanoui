@@ -449,3 +449,25 @@ test "view font defaults survive a live palette change" {
     const system = t.text.width("ab", .{ .size = 10, .system_font = true });
     try testing.expectApproxEqAbs(system, fallback, 0.01);
 }
+
+test "a surface's wrapped view keeps the app's font defaults" {
+    const Host = struct {
+        s: Blank = .{},
+        inner: ui.View = undefined,
+        fn build(ptr: *anyopaque, c: *ui.Context) void {
+            const h: *@This() = @ptrCast(@alignCast(ptr));
+            h.inner.build(h.inner.ptr, c);
+        }
+    };
+    var host: Host = .{};
+    host.inner = ui.View.init(&host.s, Blank.view).withFontDefaults(.{ .proportional = "wrapped-serif", .monospace = "wrapped-mono" });
+    defer ui.unregisterFontFamilies("wrapped-serif");
+    defer ui.unregisterFontFamilies("wrapped-mono");
+    try add("wrapped-serif", 500, .{ .family = "" });
+    try add("wrapped-mono", 800, .{ .family = "" });
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, host.inner.wrapped(&host, Host.build, null), .{ .theme = ui.Theme.light });
+    defer t.deinit();
+    try testing.expectApproxEqAbs(@as(f32, 10), t.text.width("ab", .{ .size = 10 }), 0.01);
+    try testing.expectApproxEqAbs(@as(f32, 16), t.text.width("ab", .{ .size = 10, .mono = true }), 0.01);
+}

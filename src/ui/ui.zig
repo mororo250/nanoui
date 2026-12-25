@@ -351,6 +351,21 @@ pub const View = struct {
     /// strings valid for the lifetime of the mounted view.
     font_defaults: FontDefaults = .{},
 
+    /// This view as a surface runs it: `build` and `after_frame` are the
+    /// surface's, around the view's own; everything else stays the view's.
+    pub fn wrapped(
+        self: View,
+        ptr: *anyopaque,
+        build_fn: *const fn (*anyopaque, *Context) void,
+        after_frame: ?*const fn (*anyopaque, *Context) void,
+    ) View {
+        var view = self;
+        view.ptr = ptr;
+        view.build = build_fn;
+        view.after_frame = after_frame;
+        return view;
+    }
+
     pub fn withFontDefaults(self: View, defaults: FontDefaults) View {
         var view = self;
         view.font_defaults = defaults;

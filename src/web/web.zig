@@ -135,7 +135,7 @@ pub const Surface = struct {
         s.ctx.frame_time = dt;
         s.ctx.renderer = if (s.renderer != null) "WebGPU" else if (s.webgl != null) "WebGL2" else "Canvas 2D";
         const theme = s.currentTheme();
-        const wrapped_view: ui.View = .{ .ptr = s, .build = build, .after_frame = afterBuild };
+        const wrapped_view = s.view.wrapped(s, build, afterBuild);
         const result = frames.run(&s.ctx, wrapped_view, &s.text, &s.instances, s.size, s.scale, theme, dt, time - s.start_time);
         if (!std.meta.eql(theme, s.currentTheme())) s.dirty = true;
         const look: PageTheme = .{
