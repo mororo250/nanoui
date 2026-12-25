@@ -61,6 +61,10 @@ pub const Surface = struct {
     cursor: ctx_mod.Cursor = .arrow,
     drops: drop_files.State = .{},
     ime_state: ime.State = .{},
+    /// Space went down and has not come up.
+    space_held: bool = false,
+    /// GTK 4: sees keys before the input method does.
+    key_capture: ?*anyopaque = null,
     caption: bool = false,
     /// A frame is being built, and another was asked for meanwhile.
     in_frame: bool = false,
@@ -96,6 +100,8 @@ pub const Surface = struct {
         if (window.app.gui and !window.app.flags.hidden) self.text.enablePersistence(window.app.options.name);
         self.ctx = .init(gpa, &self.text);
         self.ctx.renderer = if (self.gl) "OpenGL" else "CPU";
+        // Releases reach `surface_keys.keyRelease`.
+        self.ctx.key_up_supported = true;
         self.ctx.input.window_active = window.isFocused();
         self.active_signal = g.g_signal_connect_data(window.gtkwindow.?, "notify::is-active", @ptrCast(&onActive), self, null, 0);
         self.updateBackground();
@@ -526,6 +532,7 @@ fn onFocusIn(_: *gtk.Widget, _: *gtk.Event, data: ?*anyopaque) callconv(.c) c_in
 fn onFocusOut(_: *gtk.Widget, _: *gtk.Event, data: ?*anyopaque) callconv(.c) c_int {
     const s = of(data);
     ime.focusOut(s);
+    keys_side.releaseKeys(s);
     s.ctx.input.window_active = false;
     s.frame();
     return 0;

@@ -8,6 +8,7 @@ const gtk = @import("gtk.zig");
 const titlebar = @import("titlebar.zig");
 const ime = @import("ime.zig");
 const surface = @import("surface.zig");
+const keys = @import("surface_keys.zig");
 const Surface = surface.Surface;
 
 /// Sets up drawing and input: a GL area draws in "render" and starts OpenGL when realized; a
@@ -39,6 +40,14 @@ pub fn attachArea(s: *Surface) void {
     g4.gtk_event_controller_key_set_im_context(key, s.im);
     gtk.connect(key, "key-pressed", @ptrCast(&onKey), s);
     g4.gtk_widget_add_controller(area, key);
+    // The input method takes printable keys before `key-pressed` above, and
+    // may take releases: these are seen on the way down.
+    const capture = g4.gtk_event_controller_key_new();
+    s.key_capture = capture;
+    g4.gtk_event_controller_set_propagation_phase(capture, 1);
+    gtk.connect(capture, "key-pressed", @ptrCast(&onKeyCapture), s);
+    gtk.connect(capture, "key-released", @ptrCast(&onKeyRelease), s);
+    g4.gtk_widget_add_controller(area, capture);
     const focus = g4.gtk_event_controller_focus_new();
     gtk.connect(focus, "enter", @ptrCast(&onFocusIn), s);
     gtk.connect(focus, "leave", @ptrCast(&onFocusOut), s);
@@ -109,6 +118,14 @@ fn onKey(_: *anyopaque, keyval: c_uint, _: c_uint, state: c_uint, data: ?*anyopa
     return @intFromBool(surface.keyPress(of(data), keyval, state, null));
 }
 
+fn onKeyCapture(_: *anyopaque, keyval: c_uint, _: c_uint, state: c_uint, data: ?*anyopaque) callconv(.c) c_int {
+    return @intFromBool(keys.offerSpace(of(data), keyval, state));
+}
+
+fn onKeyRelease(_: *anyopaque, keyval: c_uint, _: c_uint, state: c_uint, data: ?*anyopaque) callconv(.c) void {
+    keys.keyRelease(of(data), keyval, state);
+}
+
 fn onFocusIn(_: *anyopaque, data: ?*anyopaque) callconv(.c) void {
     const s = of(data);
     ime.focusIn(s);
@@ -119,6 +136,7 @@ fn onFocusIn(_: *anyopaque, data: ?*anyopaque) callconv(.c) void {
 fn onFocusOut(_: *anyopaque, data: ?*anyopaque) callconv(.c) void {
     const s = of(data);
     ime.focusOut(s);
+    keys.releaseKeys(s);
     s.ctx.input.window_active = false;
     s.frame();
 }

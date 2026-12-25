@@ -343,3 +343,64 @@ test "a GTK draft that comes as the view moves the focus is plain text in the ne
     try testing.expectEqualStrings("abc", fields.area.text());
     try testing.expectEqualStrings("", fields.field.text());
 }
+
+const Held = struct {
+    pressed: u32 = 0,
+    repeated: u32 = 0,
+    typed: bool = false,
+    ups: [4]u21 = @splat(0),
+    up_count: usize = 0,
+    released: bool = false,
+
+    fn view(v: *@This(), c: *ui.Context) void {
+        if (c.input.shortcut) |k| if (k.key == ' ') {
+            if (c.input.repeat) v.repeated += 1 else v.pressed += 1;
+        };
+        if (c.input.key_up) |k| if (v.up_count < v.ups.len) {
+            v.ups[v.up_count] = k.key;
+            v.up_count += 1;
+        };
+        if (c.input.keys_released) v.released = true;
+    }
+
+    /// A key down or up as GTK hands it to the surface: GTK 4's through the
+    /// signals of the controller that sees it before the input method.
+    fn key(t: Typist, down: bool, keyval: c_uint) !void {
+        if (!gtk.v4) return t.send(down, keyval, 0);
+        var taken: c_int = 0;
+        if (down) fixture.emit(t.s.key_capture.?, "key-pressed", .{ keyval, @as(c_uint, 0), @as(c_uint, 0), &taken }) else fixture.emit(t.s.key_capture.?, "key-released", .{ keyval, @as(c_uint, 0), @as(c_uint, 0) });
+    }
+};
+
+test "GTK reports Space pressed, held and let go, and other keys let go" {
+    const app = try fixture.makeApp(testing.allocator);
+    defer app.destroy();
+    var held: Held = .{};
+    const win = try app.newWindow(.{ .visible = false, .content = .{ .view = .init(&held, Held.view) } });
+    const s = win.surface.?;
+    s.size = .{ .w = 300, .h = 150 };
+    s.frame();
+    try testing.expect(s.ctx.key_up_supported);
+    const typist: Typist = .init(s);
+    defer typist.deinit();
+
+    try Held.key(typist, true, ' ');
+    try Held.key(typist, true, ' ');
+    try testing.expectEqual(1, held.pressed);
+    try testing.expectEqual(1, held.repeated);
+    try testing.expectEqual(0, held.up_count);
+    try Held.key(typist, false, ' ');
+    // A letter comes up as it was offered: lowercase. A modifier has no edge.
+    try Held.key(typist, false, 'A');
+    try Held.key(typist, false, 0xff51);
+    try Held.key(typist, false, 0xffe1);
+    try testing.expectEqualSlices(u21, &.{ ' ', 'a', ui.Shortcut.left }, held.ups[0..held.up_count]);
+
+    // Losing the keyboard lets everything go, and the next press is a new one.
+    try Held.key(typist, true, ' ');
+    @import("surface_keys.zig").releaseKeys(s);
+    s.frame();
+    try testing.expect(held.released);
+    try Held.key(typist, true, ' ');
+    try testing.expectEqual(3, held.pressed);
+}

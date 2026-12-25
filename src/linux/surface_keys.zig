@@ -39,12 +39,84 @@ pub fn onKey(_: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_in
     var state: c_uint = 0;
     _ = gtk.v3.gdk_event_get_keyval(e, &keyval);
     _ = gtk.v3.gdk_event_get_state(e, &state);
-    return @intFromBool(keyPress(of(data), keyval, state, e));
+    const s = of(data);
+    return @intFromBool(offerSpace(s, keyval, state) or keyPress(s, keyval, state, e));
 }
 
 pub fn onKeyRelease(_: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_int {
     const s = of(data);
+    var keyval: c_uint = 0;
+    var state: c_uint = 0;
+    _ = gtk.v3.gdk_event_get_keyval(e, &keyval);
+    _ = gtk.v3.gdk_event_get_state(e, &state);
+    keyRelease(s, keyval, state);
     return if (s.ctx.focused_text != null) gtk.v3.gtk_im_context_filter_keypress(s.im, e) else 0;
+}
+
+/// With no text field focused, Space is offered to the view before the input
+/// method types it: a view that holds it (to pan) needs the press, as on
+/// macOS. True if the view took it.
+pub fn offerSpace(s: *Surface, keyval: c_uint, state: c_uint) bool {
+    if (keyval != ' ' or state & (gtk.control_mask | gtk.alt_mask) != 0 or s.ctx.focused_text != null) return false;
+    const in = &s.ctx.input;
+    in.shift = state & gtk.shift_mask != 0;
+    in.cmd = false;
+    in.ctrl = false;
+    in.alt = false;
+    // Held: GTK says nothing of auto-repeat, but no release came between.
+    in.repeat = s.space_held;
+    s.space_held = true;
+    s.ctx.shortcut_taken = false;
+    in.shortcut = .{ .key = ' ', .shift = in.shift };
+    s.frame();
+    in.shortcut = null;
+    in.repeat = false;
+    return s.ctx.shortcut_taken;
+}
+
+/// A key let go: a frame with `input.key_up`, named as a press offers it.
+pub fn keyRelease(s: *Surface, keyval: c_uint, state: c_uint) void {
+    if (keyval == ' ') s.space_held = false;
+    const key = shortcutKey(keyval);
+    // Modifiers alone have no character.
+    if (key == 0) return;
+    const in = &s.ctx.input;
+    in.shift = state & gtk.shift_mask != 0;
+    in.cmd = false;
+    in.ctrl = state & gtk.control_mask != 0;
+    in.alt = state & gtk.alt_mask != 0;
+    in.queueKeyUp(s.gpa, .{ .key = key, .ctrl = in.ctrl, .alt = in.alt, .shift = in.shift });
+    s.frame();
+}
+
+/// The keyboard goes elsewhere, and with it the releases of the keys held.
+pub fn releaseKeys(s: *Surface) void {
+    s.space_held = false;
+    s.ctx.input.releaseKeys();
+}
+
+fn shortcutKey(keyval: c_uint) u21 {
+    const S = ui.Shortcut;
+    if (keyval >= 0xffbe and keyval <= 0xffc9) return S.f(@intCast(keyval - 0xffbe + 1));
+    if (keyOf(keyval)) |k| return switch (k) {
+        .backspace => S.backspace,
+        .delete => S.forward_delete,
+        .insert => S.insert,
+        .left => S.left,
+        .right => S.right,
+        .up => S.up,
+        .down => S.down,
+        .home => S.home,
+        .end => S.end,
+        .enter => S.enter,
+        .tab => S.tab,
+        .escape => S.escape,
+        .page_up => S.page_up,
+        .page_down => S.page_down,
+        .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => 0,
+    };
+    const cp: u21 = @intCast(gtk.api.gdk_keyval_to_unicode(keyval));
+    return if (cp < 128) std.ascii.toLower(@intCast(cp)) else cp;
 }
 
 /// In GTK 3 a focused text field offers the key to the IM before shortcuts.
