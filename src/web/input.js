@@ -15,11 +15,12 @@ export function keyCode(name) {
 // Listen on `canvas` and report input through `sink`: pointer(kind, x, y,
 // button, mods, clicks), pinch(x, y, factor, dx, dy), wheel(x, y, dx, dy),
 // key(kind, code, mods, typed) and resize(width?, height?). Coordinates are
-// CSS pixels from the canvas origin. focusAt(x, y) may name an element to
-// focus instead of the canvas for a press there. Returns a function that
-// removes every listener.
+// CSS pixels from the canvas origin. selection(), when there is one, is the
+// text selected on the canvas, which the browser's Copy then takes.
+// focusAt(x, y) may name an element to focus instead of the canvas for a
+// press there. Returns a function that removes every listener.
 export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale, focusAt } = {}) {
-  const { pointer, pinch, wheel, key, resize } = sink;
+  const { pointer, pinch, wheel, key, resize, selection } = sink;
   const listeners = [];
   const on = (object, name, fn, opts) => { object.addEventListener(name, fn, opts); listeners.push(() => object.removeEventListener(name, fn, opts)); };
   if (keyboard) {
@@ -29,6 +30,14 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
     const mods = e => Number(e.shiftKey) | (Number(e.ctrlKey && !altGraph(e)) << 1) |
       (Number(e.altKey && !altGraph(e)) << 2) | (Number(e.metaKey) << 3) | (Number(e.repeat) << 4);
     const down = e => {
+      // The canvas's own selection is the browser's Copy. Chromium refuses every
+      // Copy while the DOM's selection is still in a password field left
+      // before, so that is dropped first. A field's editor keeps its own.
+      if (!e.defaultPrevented && (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "c" &&
+          e.target.tagName !== "TEXTAREA" && e.target.tagName !== "INPUT" && selection?.()) {
+        canvas.ownerDocument.getSelection().removeAllRanges();
+        return;
+      }
       if (e.defaultPrevented || e.isComposing || !keyboard(e)) return;
       if (e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ")) return;
       const editing = keyTargets.some(t => t && t !== canvas && t.contains?.(e.target)) &&
@@ -57,6 +66,13 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
       on(target, "keydown", down);
       on(target, "keyup", up);
     }
+    // A field with a selection of its own has taken the event already.
+    for (const target of keyTargets) if (target && selection) on(target, "copy", e => {
+      const text = !e.defaultPrevented && e.clipboardData && selection();
+      if (!text) return;
+      e.clipboardData.setData("text/plain", text);
+      e.preventDefault();
+    });
     on(canvas, "blur", () => {
       forwarded.clear();
       key(2, 0, 0);

@@ -5,6 +5,7 @@ import { checkPinchCurve } from './input_browser.mjs';
 import { checkRolesAndCursor } from './a11y_browser.mjs';
 import { checkDialog } from './dialog_browser.mjs';
 import { checkScrollFocus } from './scroll_browser.mjs';
+import { checkText } from './text_browser.mjs';
 import { checkSemantics } from './semantics_browser.mjs';
 import { checkWebGL } from './webgl_browser.mjs';
 import { checkWorker } from './worker_browser.mjs';
@@ -180,7 +181,7 @@ try {
   await ime.send('Input.imeSetComposition', { text: 'も', selectionStart: 1, selectionEnd: 1 });
   await composing.evaluate(async () => {
     window.composingEditor = document.activeElement;
-    if (window.composingEditor.style.opacity !== '1') throw new Error('Composition did not start');
+    if (!document.querySelector('[data-nanoui-preedit]').checkVisibility()) throw new Error('Composition did not start');
     const adapter = await navigator.gpu.requestAdapter();
     const replacement = await adapter.requestDevice();
     replacement.destroy();
@@ -208,6 +209,7 @@ try {
   await checkRolesAndCursor(browser, host.url, errors);
   await checkDialog(browser, host.url, errors);
   await checkScrollFocus(browser, host.url, errors);
+  await checkText(browser, host.url, errors);
   const closing = await context.newPage();
   closing.on('pageerror', e => errors.push(e.message));
   await closing.goto(host.url + '/counter.html');

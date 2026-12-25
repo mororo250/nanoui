@@ -204,6 +204,11 @@ pub fn addWebDemo(b: *std.Build, version: []const u8) void {
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/web/scroll_probe.zig"), .target = target, .optimize = .ReleaseSmall, .single_threaded = true, .imports = &.{.{ .name = "nanoui", .module = core }} }),
     });
     step.dependOn(web.install(b, scroll_probe, b.path(".")));
+    const text_probe = b.addExecutable(.{
+        .name = "text-probe",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/web/text_probe.zig"), .target = target, .optimize = .ReleaseSmall, .single_threaded = true, .imports = &.{.{ .name = "nanoui", .module = core }} }),
+    });
+    step.dependOn(web.install(b, text_probe, b.path(".")));
     const cap_probe = b.addExecutable(.{
         .name = "capabilities-probe",
         .root_module = b.createModule(.{ .root_source_file = b.path("tools/web/capabilities_probe.zig"), .target = target, .optimize = .ReleaseSmall, .single_threaded = true, .imports = &.{.{ .name = "nanoui", .module = core }} }),

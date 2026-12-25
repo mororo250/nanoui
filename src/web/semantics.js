@@ -21,7 +21,13 @@ export function createSemantics(canvas, send, pickFile) {
   // the elements after it leaves it be.
   const notes = document.createElement("div");
   notes.hidden = true;
-  root.append(notes, live);
+  // What an input method is composing. The editor cannot show it: it holds
+  // the field's whole text.
+  const preedit = document.createElement("span");
+  preedit.dataset.nanouiPreedit = "";
+  preedit.setAttribute("aria-hidden", "true");
+  preedit.style.cssText = "position:fixed;display:none;pointer-events:none;white-space:pre;font:16px sans-serif;background:#fff;color:#000;text-decoration:underline";
+  root.append(preedit, notes, live);
   canvas.after(root);
   const descriptions = new Map();
   // The browser's own Tab would leave a modal dialog for the page.
@@ -73,6 +79,31 @@ export function createSemantics(canvas, send, pickFile) {
       width: `${Math.max(1, rect.w)}px`, height: `${Math.max(1, rect.h)}px`,
     });
   };
+  // An editor holds its field's text and selection, for assistive technology
+  // to read; a password's stays empty. Zig owns both: whatever the browser
+  // changed in the element is put back.
+  const settle = node => {
+    const { value, start, end, direction } = node.mirror;
+    if (node.value !== value) node.value = value;
+    if (document.activeElement === node &&
+        (node.selectionStart !== start || node.selectionEnd !== end || (start !== end && node.selectionDirection !== direction)))
+      node.setSelectionRange(start, end, direction);
+  };
+  // The DOM keeps one kind of line break, so offsets are counted without the others.
+  const plain = text => text.replace(/\r\n?/g, "\n");
+  const mirror = (node, item, focus) => {
+    const text = item.password ? "" : item.value ?? "";
+    const own = focus && !item.password && focus.id === item.id;
+    const at = offset => plain(text.slice(0, offset)).length;
+    node.mirror = {
+      value: plain(text),
+      start: own ? at(focus.start) : node.mirror.start,
+      end: own ? at(focus.end) : node.mirror.end,
+      direction: own && focus.backward ? "backward" : "forward",
+    };
+    // Changing the value would end a composition.
+    if (!node.composing) settle(node);
+  };
   // `kind`: 0 typed, 1 cut, 2 pasted.
   const sendText = (id, value, kind = 0) => {
     // Encode at delivery to keep the reusable WASM buffer scoped to one frame.
@@ -102,7 +133,15 @@ export function createSemantics(canvas, send, pickFile) {
       if (!reconciling) send(["access", id, false]);
     });
     if (tag === "textarea" || tag === "input") {
-      let composing = false;
+      node.mirror = { value: "", start: 0, end: 0, direction: "forward" };
+      // The caret stays within the box, however long the text.
+      node.style.whiteSpace = "pre";
+      node.style.overflow = "hidden";
+      const endComposition = () => {
+        node.composing = false;
+        preedit.style.display = "none";
+        preedit.textContent = "";
+      };
       // Zig's focus, or the DOM's before a frame has passed it on: the
       // events reach Zig in order, and it drops what is not its field's.
       const takes = () => focused?.id === id || document.activeElement === node;
@@ -112,32 +151,35 @@ export function createSemantics(canvas, send, pickFile) {
       node.setAttribute("autocapitalize", "off");
       node.setAttribute("autocorrect", "off");
       node.addEventListener("compositionstart", () => {
-        composing = true;
+        node.composing = true;
         if (focused?.id !== id || focused.password) return;
-        node.style.opacity = "1";
-        node.style.minWidth = "12ch";
+        Object.assign(preedit.style, { display: "block", left: node.style.left, top: node.style.top });
+      });
+      node.addEventListener("compositionupdate", e => {
+        if (node.composing && !password) preedit.textContent = e.data;
       });
       node.addEventListener("compositionend", e => {
-        composing = false;
-        node.style.opacity = "0";
-        node.style.minWidth = "";
+        endComposition();
         // A password's too. The browser keeps input methods out of one itself:
         // what still composes there is a dead key's letter.
         if (takes()) sendText(id, e.data);
-        node.value = "";
+        settle(node);
       });
       node.addEventListener("blur", () => {
-        composing = false;
-        node.style.opacity = "0";
-        node.style.minWidth = "";
-        node.value = "";
+        endComposition();
+        settle(node);
       });
       node.addEventListener("input", e => {
-        if (composing || e.isComposing) return;
+        if (node.composing || e.isComposing) return;
         // compositionend sent what an input method made; Firefox says so again.
-        if (takes() && e.inputType !== "insertFromComposition" && e.inputType !== "insertCompositionText")
-          sendText(id, e.data ?? node.value);
-        node.value = "";
+        // Deleting and undoing are Zig's, by their keys.
+        if (takes() && e.inputType !== "insertFromComposition" && e.inputType !== "insertCompositionText" &&
+            !/^(delete|history|format)/.test(e.inputType ?? "")) {
+          // Without `data`, what was put in place of the selection.
+          const { value, start, end } = node.mirror;
+          sendText(id, e.data ?? node.value.slice(start, node.value.length - (value.length - end)));
+        }
+        settle(node);
       });
       node.addEventListener("paste", e => {
         if (!takes() || !e.clipboardData) return;
@@ -216,6 +258,7 @@ export function createSemantics(canvas, send, pickFile) {
         previous.set(parent, node);
         node.box = item.rect;
         place(node, item.rect);
+        if (isEditor(node)) mirror(node, item, snapshot.focus);
         if (item.file_picker) {
           fileButtons.set(id, item.file_picker);
           node.style.pointerEvents = "auto";
@@ -322,6 +365,8 @@ export function createSemantics(canvas, send, pickFile) {
           if (document.activeElement !== next) next.focus({ preventScroll: true });
         }
       }
+      // A field focused just now takes its selection.
+      if (isEditor(nextEditor) && !nextEditor.composing) settle(nextEditor);
       editor = nextEditor;
       if (snapshot.announcement) live.textContent = snapshot.announcement;
     } finally {

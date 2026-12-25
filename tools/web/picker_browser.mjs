@@ -29,13 +29,13 @@ try {
       const ime = await page.context().newCDPSession(page);
       await ime.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
       await input.evaluate(el => {
-        if (el.style.opacity !== "1") throw new Error("Composition is not visible");
+        if (!document.querySelector("[data-nanoui-preedit]").checkVisibility()) throw new Error("Composition is not visible");
       });
       await ime.send("Input.insertText", { text: "日本" });
     } else {
       await input.evaluate(el => {
         el.dispatchEvent(new CompositionEvent("compositionstart"));
-        if (el.style.opacity !== "1") throw new Error("Composition is not visible");
+        if (!document.querySelector("[data-nanoui-preedit]").checkVisibility()) throw new Error("Composition is not visible");
         el.dispatchEvent(new CompositionEvent("compositionend", { data: "日本" }));
       });
     }
@@ -66,7 +66,8 @@ try {
     await result.waitFor();
 
     await page.keyboard.press("Control+a");
-    await page.waitForFunction(() => !document.activeElement?.value);
+    await page.waitForFunction(() => document.activeElement.value === "日本" &&
+      document.activeElement.selectionStart === 0 && document.activeElement.selectionEnd === 2);
     // These browser clipboard events are scoped to this test. No system clipboard.
     await page.waitForFunction(() => {
       const data = new DataTransfer();

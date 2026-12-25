@@ -147,6 +147,13 @@ export function createHost(canvas, options = {}) {
     inputEvents.push(["key", kind, code, mods, typed]);
     request();
   }
+  // Text selected on the canvas, which the browser knows nothing of.
+  function selection() {
+    if (stopped || lost) return "";
+    const e = runtime.exports;
+    const len = e.nanoui_web_selection_len?.();
+    return len ? decoder.decode(new Uint8Array(e.memory.buffer, e.nanoui_web_selection(), len)) : "";
+  }
   async function pickFromZig(id, options) {
     if (!files || stopped || zigFile) return;
     const e = runtime.exports;
@@ -488,7 +495,7 @@ export function createHost(canvas, options = {}) {
       if (webgl) watchContext();
       resize(...(lastResize ?? [options.width, options.height, options.scale]));
       if (canvas.getBoundingClientRect) {
-        unbindInput = bindInput(canvas, { pointer, pinch, wheel, key, resize }, {
+        unbindInput = bindInput(canvas, { pointer, pinch, wheel, key, resize, selection }, {
           keyboard: options.keyboard,
           keyTargets: semantics ? [canvas, semantics.root] : [canvas],
           scale: options.scale,

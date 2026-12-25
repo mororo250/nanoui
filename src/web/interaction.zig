@@ -30,7 +30,7 @@ const Item = struct {
     invalid: bool,
     modal: bool,
     search: bool,
-    /// A combobox's chosen value.
+    /// A combobox's chosen value, or a text field's text; never a password.
     value: []const u8,
     /// What describes the element.
     hint: []const u8,
@@ -40,6 +40,12 @@ const Focus = struct {
     rect: ui.Rect,
     selection: []const u8,
     password: bool,
+    /// The selection's ends in the text, in the DOM's UTF-16 units; both
+    /// the caret's place when nothing is selected.
+    start: usize,
+    end: usize,
+    /// The caret is at `start`.
+    backward: bool,
 };
 var text_bytes: [64 * 1024]u8 = undefined;
 
@@ -75,7 +81,7 @@ pub fn publish(s: *web.Surface) void {
         .invalid = el.invalid,
         .modal = el.modal,
         .search = el.search,
-        .value = if (el.role == .combobox) el.value else "",
+        .value = if (!el.password and (el.role == .combobox or el.role == .text_field)) el.value else "",
         .hint = el.hint,
     };
     s.files.discardStale(s.gpa);
@@ -87,6 +93,9 @@ pub fn publish(s: *web.Surface) void {
             .rect = f.caret_rect,
             .selection = if (s.ctx.focused_password) "" else f.text[lo..hi],
             .password = s.ctx.focused_password,
+            .start = utf16Length(f.text[0..lo]),
+            .end = utf16Length(f.text[0..hi]),
+            .backward = f.caret < f.anchor,
         };
     } else null;
     var out: std.Io.Writer.Allocating = .init(a);
@@ -98,6 +107,22 @@ pub fn publish(s: *web.Surface) void {
     }, .{ .emit_nonportable_numbers_as_strings = true }, &out.writer) catch return;
     s.ctx.access.announcement_len = 0;
     publish_semantics(out.written().ptr, out.written().len);
+}
+
+fn utf16Length(text: []const u8) usize {
+    return std.unicode.calcUtf16LeLen(text) catch text.len;
+}
+
+/// The page's selected text, for the browser's own Copy: its length, and
+/// where it is.
+export fn nanoui_web_selection_len() usize {
+    const s = web.active orelse return 0;
+    return s.ctx.selection.text.items.len;
+}
+
+export fn nanoui_web_selection() ?[*]const u8 {
+    const s = web.active orelse return null;
+    return s.ctx.selection.text.items.ptr;
 }
 
 export fn nanoui_web_text_buffer() [*]u8 {
