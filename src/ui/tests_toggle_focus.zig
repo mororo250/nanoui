@@ -119,7 +119,8 @@ test "a ring with an offset goes around every focused control, a gap between" {
     var t: ui.Tester = undefined;
     try t.init(testing.allocator, .init(&s, Ringed.view), .{ .width = 300, .height = 200, .scale = 1 });
     defer t.deinit();
-    t.ctx.focus_ring = .{ .color = .hex(0xff0000), .width = 2, .offset = 2 };
+    const ring: ui.FocusRing = .{ .color = .hex(0xff0000), .width = 2, .offset = 2 };
+    t.ctx.focus_ring = ring;
     t.frame();
     for (0..3) |_| {
         t.key(.tab);

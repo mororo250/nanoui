@@ -49,6 +49,7 @@ pub const TextReveal = @import("input.zig").TextReveal;
 pub const text_services = @import("text_services.zig");
 pub const text_spell = @import("text_spell.zig");
 pub const Cursor = ctx_mod.Cursor;
+pub const FocusRing = ctx_mod.FocusRing;
 pub const Theme = @import("theme.zig").Theme;
 pub const A11yRole = ctx_mod.A11yRole;
 pub const A11yItem = ctx_mod.A11yItem;
