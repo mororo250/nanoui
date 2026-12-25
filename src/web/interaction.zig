@@ -28,6 +28,10 @@ const Item = struct {
     set_size: u32,
     expanded: ?bool,
     invalid: bool,
+    modal: bool,
+    search: bool,
+    /// A combobox's chosen value.
+    value: []const u8,
     /// What describes the element.
     hint: []const u8,
 };
@@ -69,6 +73,9 @@ pub fn publish(s: *web.Surface) void {
         .set_size = el.set_size,
         .expanded = el.expanded,
         .invalid = el.invalid,
+        .modal = el.modal,
+        .search = el.search,
+        .value = if (el.role == .combobox) el.value else "",
         .hint = el.hint,
     };
     s.files.discardStale(s.gpa);
@@ -131,7 +138,7 @@ export fn nanoui_web_access(id: u64, activate: bool) void {
         if (item.id != id or !item.enabled) continue;
         switch (item.role) {
             .text_field => if (activate) return,
-            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .link => {},
+            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .combobox, .link => {},
             else => return,
         }
         if (activate) {

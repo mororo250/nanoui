@@ -26,7 +26,7 @@ pub const document = document_mod.publish;
 /// `listbox` holds a picker's results and `option` is one of them. Like a
 /// `list`, a listbox does not swallow what is inside it (`holdsElements`): its
 /// options (and any headings among them) are published as its children.
-pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert };
+pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert, combobox };
 
 pub const Item = struct {
     id: u64,
@@ -63,6 +63,10 @@ pub const Item = struct {
     expanded: ?bool = null,
     /// The field's value is refused.
     invalid: bool = false,
+    /// A dialog that nothing behind it can be reached past.
+    modal: bool = false,
+    /// A text field that searches.
+    search: bool = false,
 };
 
 /// What the system asks for, set by the platform before each frame, and
@@ -164,14 +168,17 @@ pub const Describe = struct {
     controls: u64 = 0,
     position: u32 = 0,
     set_size: u32 = 0,
-    /// See `Item.expanded` and `Item.invalid`.
+    /// See `Item.expanded`, `Item.invalid`, `Item.modal` and `Item.search`.
     expanded: ?bool = null,
     invalid: bool = false,
+    modal: bool = false,
+    search: bool = false,
 };
 
 pub const State = struct {
     expanded: ?bool = null,
     invalid: bool = false,
+    search: bool = false,
     /// What describes the element: a field's hint or error.
     hint: []const u8 = "",
 };
@@ -182,6 +189,7 @@ pub fn state(c: *Context, id: u64, s: State) void {
     for (c.a11y_items.items) |*it| if (it.id == id and !it.hidden) {
         it.expanded = s.expanded;
         it.invalid = s.invalid;
+        it.search = s.search;
         if (s.hint.len > 0) it.hint = c.alloc().dupe(u8, s.hint) catch s.hint;
         return;
     };
@@ -207,6 +215,8 @@ pub fn describe(c: *Context, index: u32, d: Describe) void {
     it.set_size = d.set_size;
     it.expanded = d.expanded;
     it.invalid = d.invalid;
+    it.modal = d.modal;
+    it.search = d.search;
 }
 
 /// Box `field_id` (a picker's query) operates listbox `listbox_id`: the
@@ -260,10 +270,31 @@ pub const Element = struct {
     /// An option's 1-based place among its listbox's options, and their count.
     position: u32 = 0,
     set_size: u32 = 0,
-    /// See `Item.expanded` and `Item.invalid`.
+    /// See `Item.expanded`, `Item.invalid`, `Item.modal` and `Item.search`.
     expanded: ?bool = null,
     invalid: bool = false,
+    modal: bool = false,
+    search: bool = false,
 };
+
+/// The box of the modal dialog on top: the last one built, as dialogs stack.
+pub fn modalRoot(c: *const Context) ?u32 {
+    var top: ?u32 = null;
+    for (c.a11y_items.items) |it| if (it.modal and !it.hidden and it.node_index < c.nodes.items.len) {
+        if (top == null or it.node_index > top.?) top = it.node_index;
+    };
+    return top;
+}
+
+/// Whether box `index` is `root` or inside it.
+pub fn within(c: *const Context, index: u32, root: u32) bool {
+    var at = index;
+    while (at != ctx_mod.none) : (at = c.nodes.items[at].parent) {
+        if (at == root) return true;
+        if (at == 0) break;
+    }
+    return false;
+}
 
 /// Progress values are queried from the current element. Changing the
 /// percentage is not a layout change, but becoming determinate is.
@@ -301,6 +332,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
         if (items[it.node_index] == null or it.hidden) items[it.node_index] = @intCast(k);
     };
     const view: types.Rect = .{ .x = 0, .y = 0, .w = c.size.w, .h = c.size.h };
+    const modal = modalRoot(c);
     for (nodes, 0..) |n, i| {
         var f: Flag = .{};
         var clip = view;
@@ -312,12 +344,16 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             const p = nodes[n.parent];
             if (p.style.scroll or p.style.scroll_x or p.style.clip) clip = intersect(clip, p.rect);
         }
+        // Painted over the page, past every parent's clip.
+        if (n.style.layer > 0) clip = view;
         if (n.style.opacity <= 0.01) f.hidden = true;
         clips[i] = clip;
         containers[i] = container;
         defer flags[i] = f;
         if (f.hidden or f.claimed) continue;
         const vis = intersect(clip, n.rect);
+        // Nothing behind a modal dialog is published; live text still is.
+        const behind = if (modal) |root| !within(c, @intCast(i), root) else false;
         if (items[i]) |k| {
             const it = c.a11y_items.items[k];
             if (it.hidden) {
@@ -341,15 +377,13 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             // A live region is published while still empty, so that what comes
             // to it is a change.
             const live = it.role == .status or it.role == .alert;
-            if (!live and (vis.w <= 0 or vis.h <= 0)) continue;
+            if (!live and (vis.w <= 0 or vis.h <= 0 or behind)) continue;
             // A text field's child text is its typed value (or password bullets),
             // never its accessible name; when it has no placeholder, let a caption
-        // Painted over the page, past every parent's clip.
-        if (n.style.layer > 0) clip = view;
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
             if (label.len == 0 and !live) label = takeCaption(out, vis);
-            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid });
+            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search });
             // Only a published container is named: the rows of one clipped out
             // of view stand alone (or in the container around it).
             if (holds) containers[i] = it.id;
@@ -360,7 +394,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             const label = try textOf(c, arena, @intCast(i));
             if (label.len == 0) continue;
             f.claimed = true;
-            if (vis.w <= 0 or vis.h <= 0) continue;
+            if (vis.w <= 0 or vis.h <= 0 or behind) continue;
             try out.append(arena, .{ .id = n.id, .role = .button, .label = label, .rect = vis, .container = container, .implied = true });
             continue;
         }
@@ -368,7 +402,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
         switch (n.content) {
             .text => |t| {
                 // Heard whole, though it may be drawn cut to fit.
-                if (vis.w <= 0 or vis.h <= 0 or std.mem.trim(u8, t.says(), " \t\n").len == 0) continue;
+                if (vis.w <= 0 or vis.h <= 0 or behind or std.mem.trim(u8, t.says(), " \t\n").len == 0) continue;
                 const header = t.style.size >= heading_size;
                 const level: u8 = if (!header) 0 else if (t.style.size >= top_heading_size) 1 else 2;
                 try out.append(arena, .{ .id = n.id, .role = .static_text, .label = t.says(), .rect = vis, .header = header, .level = level, .container = container, .implied = true });

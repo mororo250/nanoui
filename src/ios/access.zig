@@ -250,7 +250,7 @@ fn toggleTrait() u64 {
 
 pub fn traitsOf(e: access.Element) u64 {
     var t: u64 = switch (e.role) {
-        .button, .menu_button, .menu_item, .tab, .radio_button, .popover => UIAccessibilityTraitButton,
+        .button, .menu_button, .menu_item, .combobox, .tab, .radio_button, .popover => UIAccessibilityTraitButton,
         .checkbox, .switch_toggle => UIAccessibilityTraitButton | toggleTrait(),
         .link => UIAccessibilityTraitLink,
         .static_text, .progress_indicator, .status, .alert => UIAccessibilityTraitStaticText,

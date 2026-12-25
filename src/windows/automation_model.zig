@@ -29,6 +29,7 @@ pub const ControlType = struct {
     pub const tab_item: i32 = 50019;
     pub const text: i32 = 50020;
     pub const menu: i32 = 50009;
+    pub const combobox: i32 = 50003;
     pub const menu_item: i32 = 50011;
     pub const group: i32 = 50026;
     pub const thumb: i32 = 50027;
@@ -199,6 +200,7 @@ pub fn controlType(role: access.Role) i32 {
         .tab => ControlType.tab_item,
         .static_text, .status, .alert => ControlType.text,
         .menu => ControlType.menu,
+        .combobox => ControlType.combobox,
         .menu_item => ControlType.menu_item,
         .splitter => ControlType.thumb,
         .group, .popover, .dialog => ControlType.group,
@@ -214,7 +216,7 @@ pub fn isContentElement(role: access.Role) bool {
 
 pub fn supportsInvoke(role: access.Role) bool {
     return switch (role) {
-        .button, .menu_button, .menu_item, .link, .row => true,
+        .button, .menu_button, .menu_item, .combobox, .link, .row => true,
         else => false,
     };
 }

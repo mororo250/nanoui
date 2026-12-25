@@ -1,0 +1,88 @@
+// Focus moves, pop-ups and a modal dialog in the browser, on `dialog_probe.zig`.
+import assert from 'node:assert/strict';
+
+export async function checkDialog(browser, url, errors) {
+  const context = await browser.newContext({ viewport: { width: 420, height: 400 } });
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(url + '/dialog-probe.html');
+  await page.waitForFunction(() => window.nanoui?.exports.nanoui_web_frames() > 0);
+  const layer = page.locator('[data-nanoui-semantics]');
+  const button = name => layer.getByRole('button', { name, exact: true });
+  const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const focused = () => page.evaluate(() => document.activeElement.getAttribute('aria-label'));
+  const becomes = name => page.waitForFunction(n => document.activeElement.getAttribute('aria-label') === n, name, { timeout: 5000 })
+    .catch(async () => assert.fail(`focus is on ${await focused()}, not ${name}`));
+
+  // The view moves the focus: the DOM goes along, so Return presses the new one.
+  await button('Ask').focus();
+  await page.keyboard.press('Enter');
+  const dialog = layer.getByRole('dialog', { name: 'Discard changes' });
+  await dialog.waitFor();
+  await becomes('Cancel');
+  await page.keyboard.press('Enter');
+  await dialog.waitFor({ state: 'detached', timeout: 5000 });
+  await becomes('Ask');
+  await page.keyboard.press('Enter');
+  await dialog.waitFor();
+
+  // Nothing behind a modal dialog is there, and Tab goes round inside it.
+  assert.equal(await dialog.getAttribute('aria-modal'), 'true');
+  assert.equal(await button('Ask').count(), 0);
+  await becomes('Cancel');
+  for (const name of ['Kind', 'Query', 'Cancel', 'Kind']) {
+    await page.keyboard.press('Tab');
+    await frames();
+    assert.equal(await focused(), name);
+  }
+  await page.keyboard.press('Shift+Tab');
+  await frames();
+  assert.equal(await focused(), 'Cancel');
+
+  const choice = dialog.getByRole('combobox', { name: 'Kind' });
+  assert.equal(await choice.textContent(), 'Alpha');
+  assert.equal(await choice.getAttribute('aria-expanded'), 'false');
+  assert.equal(await dialog.getByRole('searchbox', { name: 'Query' }).count(), 1);
+
+  // The list hangs below the dialog; its rows have elements, and Return picks.
+  await choice.focus();
+  await page.keyboard.press('Enter');
+  const beta = layer.getByRole('menuitem', { name: 'Beta' });
+  await beta.waitFor({ timeout: 5000 });
+  await becomes('Alpha');
+  await page.keyboard.press('Tab');
+  await becomes('Beta');
+  await page.keyboard.press('Enter');
+  await beta.waitFor({ state: 'detached', timeout: 5000 });
+  await becomes('Kind');
+  assert.equal(await choice.textContent(), 'Beta');
+
+  // Text typed before the frame that hands the field the keyboard.
+  const query = dialog.getByRole('searchbox', { name: 'Query' });
+  await query.evaluate(node => {
+    node.focus();
+    for (const data of ['a', 'b']) node.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data }));
+  });
+  const said = await dialog.getByRole('status').elementHandle();
+  const reads = text => page.waitForFunction(([node, t]) => node.textContent === t, [said, text], { timeout: 5000 })
+    .catch(async () => assert.fail(`the field reads "${await said.textContent()}", not "${text}"`));
+  await reads('ab');
+
+  // A paste is its own step to undo, apart from the typing before it.
+  await page.keyboard.type('c');
+  await query.evaluate(node => {
+    const data = new DataTransfer();
+    data.setData('text/plain', 'de');
+    node.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, cancelable: true }));
+  });
+  await reads('abcde');
+  // The demo shell keeps Ctrl+Z for the browser, so it goes to Zig directly.
+  await page.evaluate(() => window.nanoui.exports.nanoui_web_key(0, 122, 2, 0));
+  await reads('abc');
+
+  const off = await button('Delete').evaluate(node => node.getBoundingClientRect().toJSON());
+  await page.mouse.move(off.x + off.width / 2, off.y + off.height / 2);
+  await frames();
+  assert.equal(await page.evaluate(() => window.nanoui.canvas.style.cursor), 'not-allowed');
+  await context.close();
+}

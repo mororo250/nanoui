@@ -1,6 +1,6 @@
 // DOM projection of the current Zig frame. The canvas owns layout and paint.
-const button = new Set(["button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "menu_item", "link"]);
-const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", dialog: "dialog", status: "status", alert: "alert" };
+const button = new Set(["combobox", "button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "menu_item", "link"]);
+const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", dialog: "dialog", status: "status", alert: "alert", combobox: "combobox" };
 const containers = new Set(["list", "listbox", "menu", "dialog"]);
 const liveRegions = new Set(["status", "alert"]);
 const tagFor = (item, combobox) => item.role === "text_field" ? (item.password || combobox ? "input" : "textarea") :
@@ -24,9 +24,24 @@ export function createSemantics(canvas, send, pickFile) {
   root.append(notes, live);
   canvas.after(root);
   const descriptions = new Map();
+  // The browser's own Tab would leave a modal dialog for the page.
+  const trap = e => {
+    if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
+    const modal = [...root.querySelectorAll('[aria-modal="true"]')].at(-1);
+    if (!modal) return;
+    const stops = [...modal.querySelectorAll("button, input, textarea")].filter(node =>
+      node.tabIndex >= 0 && node.getAttribute("aria-disabled") !== "true");
+    e.preventDefault();
+    if (!stops.length) return;
+    const at = stops.indexOf(document.activeElement);
+    stops[e.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at + 1) % stops.length].focus({ preventScroll: true });
+  };
+  root.addEventListener("keydown", trap);
+  canvas.addEventListener("keydown", trap);
   const nodes = new Map();
   const fileButtons = new Map();
   let lastJson, focused, editor;
+  let focusedId = "0";
   let reconciling = false;
   const encoder = new TextEncoder();
 
@@ -41,7 +56,6 @@ export function createSemantics(canvas, send, pickFile) {
     if (!note) {
       note = document.createElement("span");
       note.id = `${domId(id)}-hint`;
-  let focusedId = "0";
       notes.append(note);
       descriptions.set(id, note);
     }
@@ -89,6 +103,9 @@ export function createSemantics(canvas, send, pickFile) {
     });
     if (tag === "textarea" || tag === "input") {
       let composing = false;
+      // Zig's focus, or the DOM's before a frame has passed it on: the
+      // events reach Zig in order, and it drops what is not its field's.
+      const takes = () => focused?.id === id || document.activeElement === node;
       node.autocomplete = password ? "current-password" : "off";
       node.spellcheck = false;
       // Corrections would rewrite text Zig already holds.
@@ -103,9 +120,6 @@ export function createSemantics(canvas, send, pickFile) {
       node.addEventListener("compositionend", e => {
         composing = false;
         node.style.opacity = "0";
-      // Zig's focus, or the DOM's before a frame has passed it on: the
-      // events reach Zig in order, and it drops what is not its field's.
-      const takes = () => focused?.id === id || document.activeElement === node;
         node.style.minWidth = "";
         // A password's too. The browser keeps input methods out of one itself:
         // what still composes there is a dead key's letter.
@@ -128,7 +142,7 @@ export function createSemantics(canvas, send, pickFile) {
       node.addEventListener("paste", e => {
         if (!takes() || !e.clipboardData) return;
         e.preventDefault();
-        sendText(id, e.clipboardData.getData("text/plain"));
+        sendText(id, e.clipboardData.getData("text/plain"), 2);
       });
       for (const type of ["copy", "cut"]) node.addEventListener(type, e => {
         if (password) {
@@ -140,7 +154,7 @@ export function createSemantics(canvas, send, pickFile) {
         e.preventDefault();
         if (type === "cut" && focused.selection.length <= 65536) {
           const bytes = encoder.encode(focused.selection);
-          if (bytes.length <= 65536) send(["text", id, bytes, true]);
+          if (bytes.length <= 65536) send(["text", id, bytes, 1]);
         }
       });
     }
@@ -154,6 +168,9 @@ export function createSemantics(canvas, send, pickFile) {
     const active = document.activeElement;
     const owned = active === canvas || root.contains(active);
     const ids = new Set();
+    // The element Zig had the focus on.
+    const held = nodes.get(BigInt(focusedId));
+    const created = new Set();
     reconciling = true;
     try {
       // Each parent's last placed child: the root's starts after the live region.
@@ -172,14 +189,12 @@ export function createSemantics(canvas, send, pickFile) {
         const tag = tagFor(item, combobox);
         if (node && (node.localName !== tag || (tag === "input" && (node.type === "password") !== !!item.password))) {
           node.remove();
-    // The element Zig had the focus on.
-    const held = nodes.get(BigInt(focusedId));
-    const created = new Set();
           nodes.delete(id);
           node = undefined;
         }
         if (!node) {
           node = create(item, id, tag);
+          created.add(node);
           nodes.set(id, node);
           root.append(node);
         }
@@ -198,7 +213,6 @@ export function createSemantics(canvas, send, pickFile) {
         // parent must still establish the new ownership before using siblings.
         if (node !== want && (node !== active || node.parentNode !== parent))
           parent.insertBefore(node, want);
-          created.add(node);
         previous.set(parent, node);
         node.box = item.rect;
         place(node, item.rect);
@@ -224,6 +238,14 @@ export function createSemantics(canvas, send, pickFile) {
           }
         } else {
           if (node.getAttribute("aria-label") !== item.label) node.setAttribute("aria-label", item.label);
+          if (item.modal) node.setAttribute("aria-modal", "true");
+          else node.removeAttribute("aria-modal");
+          // 4. a combobox shows its value; a search field says what it is for.
+          if (item.role === "combobox") {
+            if (node.textContent !== item.value) node.textContent = item.value;
+            node.setAttribute("aria-haspopup", "listbox");
+          }
+          if (item.search) node.setAttribute("role", "searchbox");
           if (item.invalid) node.setAttribute("aria-invalid", "true");
           else node.removeAttribute("aria-invalid");
           // aria-disabled keeps disabled controls in screen-reader navigation;
@@ -233,7 +255,7 @@ export function createSemantics(canvas, send, pickFile) {
           // A list of tabs becomes a tab list below. Other lists are labelled groups.
           const role = combobox ? "combobox" : item.role === "list" ? "group" : item.role === "listbox" ? "listbox" : roles[item.role];
           if (role) node.setAttribute("role", role);
-          else node.removeAttribute("role");
+          else if (!item.search) node.removeAttribute("role");
           if (item.role === "progress_indicator" && item.progress_percent != null) {
             const value = String(item.progress_percent);
             if (node.getAttribute("aria-valuenow") !== value) node.setAttribute("aria-valuenow", value);
@@ -284,6 +306,10 @@ export function createSemantics(canvas, send, pickFile) {
       }
       focused = snapshot.focus ? { ...snapshot.focus, id: BigInt(snapshot.focus.id) } : null;
       const nextEditor = focused ? nodes.get(focused.id) : null;
+      const now = snapshot.focused_id ?? "0";
+      const target = nodes.get(BigInt(now));
+      const moved = now !== focusedId || created.has(target);
+      focusedId = now;
       if (isEditor(nextEditor)) {
         place(nextEditor, focused.rect);
         if (owned && document.activeElement !== nextEditor) nextEditor.focus({ preventScroll: true });
@@ -315,10 +341,6 @@ export function createSemantics(canvas, send, pickFile) {
   // browser still treats the event as a user gesture (iOS shows its
   // keyboard only then).
   function editorAt(x, y) {
-      const now = snapshot.focused_id ?? "0";
-      const target = nodes.get(BigInt(now));
-      const moved = now !== focusedId || created.has(target);
-      focusedId = now;
     for (const node of nodes.values()) {
       const r = node.box;
       if (isEditor(node) && node.getAttribute("aria-disabled") !== "true" && r &&
@@ -328,6 +350,8 @@ export function createSemantics(canvas, send, pickFile) {
   }
 
   return { root, publish, editorAt, setCanvas(next) {
+    canvas.removeEventListener("keydown", trap);
+    next.addEventListener("keydown", trap);
     canvas = next;
     lastJson = undefined;
   }, destroy() {
@@ -335,6 +359,7 @@ export function createSemantics(canvas, send, pickFile) {
     globalThis.removeEventListener("resize", relayout);
     view?.removeEventListener("resize", relayout);
     view?.removeEventListener("scroll", relayout);
+    canvas.removeEventListener("keydown", trap);
     root.remove();
     nodes.clear();
     fileButtons.clear();

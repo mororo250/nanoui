@@ -123,7 +123,7 @@ pub fn supports(element: ui_access.Element, action: Action) bool {
         .set_selection, .copy, .cut => element.role == .text_field and !element.password,
         .paste, .select_all => element.role == .text_field,
         .activate => !element.adjustable and switch (element.role) {
-            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .link, .text_field => true,
+            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .combobox, .link, .text_field => true,
             else => false,
         },
     };

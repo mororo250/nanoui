@@ -352,6 +352,22 @@ pub fn interactImpl(c: *Context, index: u32, opts: InteractOptions) ctx_mod.Inte
     };
 }
 
+/// Behind a modal dialog nothing takes the keyboard, so Tab goes round in it.
+fn keepFocusInModal(c: *Context) void {
+    const access = @import("access.zig");
+    const root = access.modalRoot(c) orelse return;
+    var kept: usize = 0;
+    for (c.focusable_ids.items) |id| {
+        for (c.nodes.items, 0..) |n, i| {
+            if (n.id != id or !access.within(c, @intCast(i), root)) continue;
+            c.focusable_ids.items[kept] = id;
+            kept += 1;
+            break;
+        }
+    }
+    c.focusable_ids.shrinkRetainingCapacity(kept);
+}
+
 /// The cursor this frame asks the platform for: the view's own, else what
 /// is under the pointer.
 pub fn shownCursor(c: *const Context) ctx_mod.Cursor {
@@ -527,6 +543,7 @@ pub fn finish(c: *Context) void {
     @import("undo_offer.zig").finishFrame(c);
     if (c.focused_text) |f| c.focused_password = @import("text_services.zig").isPassword(f, c.focused_password);
     @import("access_document.zig").seal(c);
+    keepFocusInModal(c);
     if (c.focus != 0 and std.mem.indexOfScalar(u64, c.focusable_ids.items, c.focus) == null) c.focus = 0;
     c.focus_is_text = c.focus != 0 and c.focused_text != null;
     std.mem.swap(std.ArrayList(u64), &c.last_focusable_ids, &c.focusable_ids);
