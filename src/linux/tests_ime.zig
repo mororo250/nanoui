@@ -350,9 +350,15 @@ const Held = struct {
     typed: bool = false,
     ups: [4]u21 = @splat(0),
     up_count: usize = 0,
+    offers: [8]u21 = @splat(0),
+    offer_count: usize = 0,
     released: bool = false,
 
     fn view(v: *@This(), c: *ui.Context) void {
+        if (c.input.shortcut) |k| if (k.key != ' ') {
+            if (v.offer_count < v.offers.len) v.offers[v.offer_count] = k.key;
+            v.offer_count += 1;
+        };
         if (c.input.shortcut) |k| if (k.key == ' ') {
             if (c.input.repeat) v.repeated += 1 else v.pressed += 1;
         };
@@ -403,4 +409,31 @@ test "GTK reports Space pressed, held and let go, and other keys let go" {
     try testing.expect(held.released);
     try Held.key(typist, true, ' ');
     try testing.expectEqual(3, held.pressed);
+}
+
+test "GTK offers Backspace, Delete, the arrows and letters to a view with no text field" {
+    const app = try fixture.makeApp(testing.allocator);
+    defer app.destroy();
+    var held: Held = .{};
+    const win = try app.newWindow(.{ .visible = false, .content = .{ .view = .init(&held, Held.view) } });
+    const s = win.surface.?;
+    s.size = .{ .w = 300, .h = 150 };
+    s.frame();
+    const typist: Typist = .init(s);
+    defer typist.deinit();
+
+    for ([_]c_uint{ 0xff08, 0xffff, 0xff51, 0xff53, 'f', 'F' }) |keyval| {
+        // As GTK 4 delivers it: on the way down, then to the handler behind
+        // the input method. GTK 3 has the one handler.
+        if (!gtk.v4) {
+            try typist.send(true, keyval, 0);
+        } else {
+            var taken: c_int = 0;
+            fixture.emit(s.key_capture.?, "key-pressed", .{ keyval, @as(c_uint, 0), @as(c_uint, 0), &taken });
+            fixture.emit(s.ime_state.controller.?, "key-pressed", .{ keyval, @as(c_uint, 0), @as(c_uint, 0), &taken });
+        }
+        try Held.key(typist, false, keyval);
+    }
+    const S = ui.Shortcut;
+    try testing.expectEqualSlices(u21, &.{ S.backspace, S.forward_delete, S.left, S.right, 'f', 'f' }, held.offers[0..held.offer_count]);
 }

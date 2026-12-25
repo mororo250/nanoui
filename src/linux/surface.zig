@@ -61,8 +61,8 @@ pub const Surface = struct {
     cursor: ctx_mod.Cursor = .arrow,
     drops: drop_files.State = .{},
     ime_state: ime.State = .{},
-    /// Space went down and has not come up.
-    space_held: bool = false,
+    /// The key last offered to the view and not yet let go.
+    held_key: u21 = 0,
     /// GTK 4: sees keys before the input method does.
     key_capture: ?*anyopaque = null,
     caption: bool = false,

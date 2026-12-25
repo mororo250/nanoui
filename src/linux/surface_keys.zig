@@ -40,7 +40,7 @@ pub fn onKey(_: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_in
     _ = gtk.v3.gdk_event_get_keyval(e, &keyval);
     _ = gtk.v3.gdk_event_get_state(e, &state);
     const s = of(data);
-    return @intFromBool(offerSpace(s, keyval, state) or keyPress(s, keyval, state, e));
+    return @intFromBool(keyPress(s, keyval, state, e));
 }
 
 pub fn onKeyRelease(_: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_int {
@@ -53,21 +53,29 @@ pub fn onKeyRelease(_: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.
     return if (s.ctx.focused_text != null) gtk.v3.gtk_im_context_filter_keypress(s.im, e) else 0;
 }
 
-/// With no text field focused, Space is offered to the view before the input
-/// method types it: a view that holds it (to pan) needs the press, as on
-/// macOS. True if the view took it.
-pub fn offerSpace(s: *Surface, keyval: c_uint, state: c_uint) bool {
-    if (keyval != ' ' or state & (gtk.control_mask | gtk.alt_mask) != 0 or s.ctx.focused_text != null) return false;
+/// With no text field focused a printable key is offered to the view before
+/// the input method types it, which GTK 4's would without a `key-pressed`: a
+/// view's own keys need the press, as on macOS. True if the view took it.
+pub fn offerPrintable(s: *Surface, keyval: c_uint, state: c_uint) bool {
+    if (keyOf(keyval) != null or state & (gtk.control_mask | gtk.alt_mask) != 0 or s.ctx.focused_text != null) return false;
+    const key = shortcutKey(keyval);
+    if (key < ' ' or key == ui.Shortcut.backspace) return false;
     const in = &s.ctx.input;
     in.shift = state & gtk.shift_mask != 0;
     in.cmd = false;
     in.ctrl = false;
     in.alt = false;
+    return offer(s, .{ .key = key, .shift = in.shift });
+}
+
+/// A frame offering `sc`; true if the view took it.
+fn offer(s: *Surface, sc: ui.Shortcut) bool {
+    const in = &s.ctx.input;
     // Held: GTK says nothing of auto-repeat, but no release came between.
-    in.repeat = s.space_held;
-    s.space_held = true;
+    in.repeat = s.held_key == sc.key;
+    s.held_key = sc.key;
     s.ctx.shortcut_taken = false;
-    in.shortcut = .{ .key = ' ', .shift = in.shift };
+    in.shortcut = sc;
     s.frame();
     in.shortcut = null;
     in.repeat = false;
@@ -76,8 +84,8 @@ pub fn offerSpace(s: *Surface, keyval: c_uint, state: c_uint) bool {
 
 /// A key let go: a frame with `input.key_up`, named as a press offers it.
 pub fn keyRelease(s: *Surface, keyval: c_uint, state: c_uint) void {
-    if (keyval == ' ') s.space_held = false;
     const key = shortcutKey(keyval);
+    if (key == s.held_key) s.held_key = 0;
     // Modifiers alone have no character.
     if (key == 0) return;
     const in = &s.ctx.input;
@@ -91,7 +99,7 @@ pub fn keyRelease(s: *Surface, keyval: c_uint, state: c_uint) void {
 
 /// The keyboard goes elsewhere, and with it the releases of the keys held.
 pub fn releaseKeys(s: *Surface) void {
-    s.space_held = false;
+    s.held_key = 0;
     s.ctx.input.releaseKeys();
 }
 
@@ -149,18 +157,19 @@ pub fn keyPress(s: *Surface, keyval: c_uint, state: c_uint, e: ?*gtk.Event) bool
     } else null;
     const cp: u21 = @intCast(g.gdk_keyval_to_unicode(keyval));
     const base: u21 = special orelse if (cp < 128) std.ascii.toLower(@intCast(cp)) else cp;
-    if (base != 0 and (ctrl or alt or (special != null and (base == ui.Shortcut.up or base == ui.Shortcut.down or base == ui.Shortcut.page_up or base == ui.Shortcut.page_down or base == ui.Shortcut.tab or base == ui.Shortcut.escape)))) {
-        const sc: ui.Shortcut = .{ .key = base, .ctrl = ctrl, .alt = alt, .shift = in.shift };
-        if (s.window.app.accelerator(sc)) return true;
+    const bound = base != 0 and (ctrl or alt or (special != null and (base == ui.Shortcut.up or base == ui.Shortcut.down or base == ui.Shortcut.page_up or base == ui.Shortcut.page_down or base == ui.Shortcut.tab or base == ui.Shortcut.escape)));
+    // With no text field focused every key is offered, as on macOS. GTK 4's
+    // printable keys were already, on the way down (`offerPrintable`).
+    const name = shortcutKey(keyval);
+    const free = !editing and name != 0 and !(gtk.v4 and key == null);
+    if (bound or free) {
+        const sc: ui.Shortcut = .{ .key = if (editing) base else name, .ctrl = ctrl, .alt = alt, .shift = in.shift };
+        if (bound and s.window.app.accelerator(sc)) return true;
         if (ctrl and s.ctx.focused_text != null and editShortcut(s, base)) return true;
         // Let the view claim a rich paste even when there is a text
         // representation too. Never redirect it to a newly focused field.
         const target = if (s.ctx.focused_text) |f| f.id else null;
-        s.ctx.shortcut_taken = false;
-        in.shortcut = sc;
-        s.frame();
-        in.shortcut = null;
-        if (s.ctx.shortcut_taken) return true;
+        if (offer(s, sc)) return true;
         if (ctrl and !alt and base == 'v') return paste(s, target orelse return false);
     }
     if (key) |k| {

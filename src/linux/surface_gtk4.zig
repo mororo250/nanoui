@@ -119,7 +119,7 @@ fn onKey(_: *anyopaque, keyval: c_uint, _: c_uint, state: c_uint, data: ?*anyopa
 }
 
 fn onKeyCapture(_: *anyopaque, keyval: c_uint, _: c_uint, state: c_uint, data: ?*anyopaque) callconv(.c) c_int {
-    return @intFromBool(keys.offerSpace(of(data), keyval, state));
+    return @intFromBool(keys.offerPrintable(of(data), keyval, state));
 }
 
 fn onKeyRelease(_: *anyopaque, keyval: c_uint, _: c_uint, state: c_uint, data: ?*anyopaque) callconv(.c) void {
