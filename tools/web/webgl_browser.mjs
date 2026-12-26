@@ -77,9 +77,16 @@ export async function checkWebGL(browser, base, errors) {
     const page = await open(context, base + '/counter-webgl.html', errors);
     assert.equal(await renderer(page), 'WebGL2');
     await matches(page, 'counter');
+    // Copying the frame to the canvas takes a software renderer longer than drawing it.
+    await page.evaluate(() => {
+      const copy = WebGL2RenderingContext.prototype.blitFramebuffer;
+      window.copies = 0;
+      WebGL2RenderingContext.prototype.blitFramebuffer = function (...args) { window.copies++; return copy.apply(this, args); };
+    });
     await page.mouse.click(207, 185);
     await count(page, 1);
     await matches(page, 'click');
+    assert.equal(await page.evaluate(() => window.copies), 0, 'a frame without glass is drawn on the canvas itself');
     await page.setViewportSize({ width: 600, height: 400 });
     await page.waitForFunction(() => window.nanoui.canvas.width === 1200);
     await matches(page, 'resize');

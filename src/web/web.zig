@@ -276,6 +276,8 @@ pub const Surface = struct {
         s.dropRenderers();
         @import("../ui/gl.zig").loadWeb();
         s.webgl = try opengl.Renderer.initEs();
+        // The browser copies the canvas once a frame is drawn, and keeps none.
+        s.webgl.?.direct = true;
         s.text.images.device_side = opengl.Renderer.maxTextureSide();
         s.redraw();
     }
