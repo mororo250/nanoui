@@ -135,6 +135,7 @@ src/ui/atlas_tt.zig   the glyph atlas in memory; icons.zig: line icons; icon_set
 src/ui/raster.zig     the CPU renderer (same pixels as shader.metal); raster_glyph.zig: its text quads
 src/ui/canvas.zig     a CPU-drawn window's pixels: only what a frame changed is drawn
 src/ui/opengl.zig     the OpenGL 3.3 renderer (Linux), and OpenGL ES 3's (Android); shader.glsl: both Metal shaders in GLSL
+src/ui/gl_quads.zig   a frame's instances as few batches of quads for the OpenGL renderer; shader_quick.glsl: the small programs that draw them, shader_shapes.glsl: what both shaders share
 src/ui/d3d11.zig      the Direct3D 11 renderer (Windows), shader.hlsl; d3d11_texture: ui.texture's slots;
                       d3d11_device: the app's one device (ui.d3d11Device, video support, multithread);
                       d3d11_video: an app's ID3D11Texture2D (NV12/P010/BGRA) and the colour stage, texture_post.hlsl

@@ -50,6 +50,7 @@ pub const Api = struct {
     glVertexAttribDivisor: *const fn (index: u32, divisor: u32) callconv(.c) void,
     glDrawArrays: *const fn (mode: u32, first: i32, count: i32) callconv(.c) void,
     glDrawArraysInstanced: *const fn (mode: u32, first: i32, count: i32, instances: i32) callconv(.c) void,
+    glDrawElements: *const fn (mode: u32, count: i32, kind: u32, offset: usize) callconv(.c) void,
     glGenTextures: *const fn (n: i32, out: *u32) callconv(.c) void,
     glBindTexture: *const fn (target: u32, texture: u32) callconv(.c) void,
     glActiveTexture: *const fn (unit: u32) callconv(.c) void,
@@ -113,7 +114,9 @@ pub const TRIANGLES = 0x0004;
 pub const TRIANGLE_STRIP = 0x0005;
 pub const FLOAT = 0x1406;
 pub const UNSIGNED_BYTE = 0x1401;
+pub const UNSIGNED_INT = 0x1405;
 pub const ARRAY_BUFFER = 0x8892;
+pub const ELEMENT_ARRAY_BUFFER = 0x8893;
 pub const STREAM_DRAW = 0x88E0;
 pub const TEXTURE_2D = 0x0DE1;
 pub const TEXTURE0 = 0x84C0;

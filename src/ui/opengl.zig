@@ -1,9 +1,9 @@
 //! The OpenGL renderer (3.3 core, or OpenGL ES 3 on Android and, as WebGL2,
-//! in the browser), as metal.zig draws: instanced quads in one draw, split
-//! by panes of glass, each of which reads what was drawn before it. The
-//! frame is drawn into a texture of the renderer's own (so that glass can
-//! read it), then copied to the target framebuffer. A context must be
-//! current; `gl.load` (or `gl.loadEs`, `gl.loadWeb`) must have succeeded.
+//! in the browser), as metal.zig draws: quads in as few draws as
+//! gl_quads.zig needs, split by panes of glass, each of which reads what was
+//! drawn before it. The frame is drawn into a texture of the renderer's own
+//! (so that glass can read it), then copied to the target framebuffer; or
+//! right into that, where `direct` allows it. A context must be current; `gl.load` (or `gl.loadEs`, `gl.loadWeb`) must have succeeded.
 //! OpenGL ES has no BGRA textures: pictures go up as they are and the
 //! shaders read them swapped.
 const std = @import("std");
@@ -13,8 +13,11 @@ const glass = @import("glass.zig");
 const raster = @import("raster.zig");
 const gl = @import("gl.zig");
 
-const source = @embedFile("shader.glsl");
+const gl_quads = @import("gl_quads.zig");
+
+const source = @embedFile("shader_shapes.glsl") ++ @embedFile("shader.glsl") ++ @embedFile("shader_quick.glsl");
 const stride = @sizeOf(gpu.Instance);
+const allocator = std.heap.page_allocator;
 
 /// A texture and the framebuffer that draws into it.
 const Target = struct {
@@ -24,7 +27,7 @@ const Target = struct {
     h: usize = 0,
 
     /// At least `w` × `h` (exactly, when `exact`), made or remade.
-    fn reserve(t: *Target, w: usize, h: usize, exact: bool, format: u32) void {
+    pub fn reserve(t: *Target, w: usize, h: usize, exact: bool, format: u32) void {
         const fits = if (exact) w == t.w and h == t.h else w <= t.w and h <= t.h;
         if (t.fbo != 0 and fits) return;
         t.deinit();
@@ -37,7 +40,7 @@ const Target = struct {
         g.glFramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.texture, 0);
     }
 
-    fn deinit(t: *Target) void {
+    pub fn deinit(t: *Target) void {
         if (t.fbo != 0) gl.api.glDeleteFramebuffers(1, &t.fbo);
         if (t.texture != 0) gl.api.glDeleteTextures(1, &t.texture);
         t.fbo = 0;
@@ -48,7 +51,13 @@ const Target = struct {
 pub const Renderer = struct {
     /// OpenGL ES 3, not OpenGL 3.3.
     es: bool = false,
+    /// Draw a frame without glass right into the target, which then needs
+    /// the frame's size and nothing kept from the last one. `read` has no
+    /// such frame.
+    direct: bool = false,
     quad: u32,
+    /// The programs of `quads`; 0 for `full`, which is `quad`'s.
+    quick: std.EnumArray(gl_quads.Program, u32) = .initFill(0),
     pane: u32,
     down: u32,
     blur: u32,
@@ -57,12 +66,21 @@ pub const Renderer = struct {
     /// For passes, which read no instances.
     empty_vao: u32 = 0,
     vbo: u32 = 0,
+    /// The quads of `quick`: their corners, and the order they are drawn in.
+    quads_vao: u32 = 0,
+    quads_vbo: u32 = 0,
+    indices: u32 = 0,
+    quads: gl_quads.Quads = .{},
+    /// Whether the program has this frame's uniforms and atlas.
+    set: std.EnumSet(gl_quads.Program) = .empty,
     atlas: u32 = 0,
     atlas_size: u32 = 0,
     atlas_generation: u64 = std.math.maxInt(u64),
     images: u32 = 0,
     images_generation: u64 = std.math.maxInt(u64),
     frame: Target = .{},
+    /// What is drawn into now: the frame, a group's layer, or the target.
+    into: Target = .{},
     groups: std.ArrayList(Target) = .empty,
     group_texture: u32 = 0,
     /// A pane's backdrop ends in `a`; `b` holds the blur between passes.
@@ -83,9 +101,12 @@ pub const Renderer = struct {
         const g = &gl.api;
         var r: Renderer = .{ .es = es, .quad = 0, .pane = 0, .down = 0, .blur = 0 };
         errdefer r.deinit();
-        // Compile only the main quad program up front; Liquid Glass programs
+        // Compile only the quads' programs up front; Liquid Glass programs
         // are compiled lazily on the first glass pane (`ensureGlass`).
         r.quad = try program(es, "QUAD_VS", "QUAD_FS");
+        r.quick.set(.flat, try program(es, "FLAT_VS", "FLAT_FS"));
+        inline for (.{ .box, .rounded, .shadow, .glyph, .shape }, .{ "BOX_FS", "ROUNDED_FS", "SHADOW_FS", "GLYPH_FS", "SHAPE_FS" }) |kind, fs|
+            r.quick.set(kind, try program(es, "QUICK_VS", fs));
         g.glGenVertexArrays(1, &r.vao);
         g.glGenVertexArrays(1, &r.empty_vao);
         g.glGenBuffers(1, &r.vbo);
@@ -94,6 +115,17 @@ pub const Renderer = struct {
         for (0..12) |k| {
             g.glEnableVertexAttribArray(@intCast(k));
             g.glVertexAttribDivisor(@intCast(k), 1);
+        }
+        g.glGenVertexArrays(1, &r.quads_vao);
+        g.glGenBuffers(1, &r.quads_vbo);
+        g.glGenBuffers(1, &r.indices);
+        g.glBindVertexArray(r.quads_vao);
+        g.glBindBuffer(gl.ARRAY_BUFFER, r.quads_vbo);
+        g.glBindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.indices);
+        inline for (@typeInfo(gl_quads.Vertex).@"struct".field_names, 0..) |name, k| {
+            const floats = @typeInfo(@FieldType(gl_quads.Vertex, name)).array.len;
+            g.glEnableVertexAttribArray(k);
+            g.glVertexAttribPointer(k, floats, gl.FLOAT, 0, @sizeOf(gl_quads.Vertex), @offsetOf(gl_quads.Vertex, name));
         }
         // Until a picture comes, one transparent texel stands in.
         r.images = newTexture(gl.RGBA8, 1, 1, r.bgra(), &[4]u8{ 0, 0, 0, 0 }, gl.LINEAR);
@@ -114,14 +146,16 @@ pub const Renderer = struct {
 
     pub fn deinit(r: *Renderer) void {
         const g = &gl.api;
-        for ([_]u32{ r.quad, r.pane, r.down, r.blur }) |p| if (p != 0) g.glDeleteProgram(p);
+        for ([_]u32{ r.quad, r.pane, r.down, r.blur } ++ r.quick.values) |p| if (p != 0) g.glDeleteProgram(p);
         if (r.vao != 0) g.glDeleteVertexArrays(1, &r.vao);
         if (r.empty_vao != 0) g.glDeleteVertexArrays(1, &r.empty_vao);
-        if (r.vbo != 0) g.glDeleteBuffers(1, &r.vbo);
+        if (r.quads_vao != 0) g.glDeleteVertexArrays(1, &r.quads_vao);
+        for ([_]u32{ r.vbo, r.quads_vbo, r.indices }) |b| if (b != 0) g.glDeleteBuffers(1, &b);
+        r.quads.deinit(allocator);
         for ([_]u32{ r.atlas, r.images }) |t| if (t != 0) g.glDeleteTextures(1, &t);
         r.frame.deinit();
         for (r.groups.items) |*group| group.deinit();
-        r.groups.deinit(std.heap.page_allocator);
+        r.groups.deinit(allocator);
         r.a.deinit();
         r.b.deinit();
     }
@@ -156,25 +190,51 @@ pub const Renderer = struct {
         const g = &gl.api;
         const w: usize = @intFromFloat(@max(1, @round(size.w * scale)));
         const h: usize = @intFromFloat(@max(1, @round(size.h * scale)));
-        r.frame.reserve(w, h, true, r.bgra());
+        r.quads.build(allocator, instances, w, h, scale, clear) catch return;
+        const direct = r.direct and for (instances) |*i| {
+            if (i.kind == gpu.Kind.glass) break false;
+        } else true;
+        if (direct) {
+            r.into = .{ .fbo = target, .w = w, .h = h };
+        } else {
+            r.frame.reserve(w, h, true, r.bgra());
+            r.into = r.frame;
+        }
         for ([_]u32{ gl.DITHER, gl.SCISSOR_TEST, gl.DEPTH_TEST }) |cap| g.glDisable(cap);
         // OpenGL ES has no switch for it: its framebuffers aren't sRGB.
         if (!r.es) g.glDisable(gl.FRAMEBUFFER_SRGB);
-        g.glBindFramebuffer(gl.FRAMEBUFFER, r.frame.fbo);
+        g.glBindFramebuffer(gl.FRAMEBUFFER, r.into.fbo);
         g.glViewport(0, 0, @intCast(w), @intCast(h));
         // Opaque, but a clear of nothing at all is kept (a transparent
         // window's, whose GL area has an alpha channel).
-        g.glClearColor(clear.r, clear.g, clear.b, if (clear.a == 0) 0 else 1);
+        const color = r.quads.clear;
+        g.glClearColor(color.r, color.g, color.b, if (color.a == 0) 0 else 1);
         g.glClear(gl.COLOR_BUFFER_BIT);
-        if (instances.len > 0) {
-            g.glBindBuffer(gl.ARRAY_BUFFER, r.vbo);
-            g.glBufferData(gl.ARRAY_BUFFER, @intCast(instances.len * stride), instances.ptr, gl.STREAM_DRAW);
-        }
+        r.upload();
+        r.set = .empty;
         r.group_texture = 0;
         r.drawSpan(instances, size, scale, 0, instances.len, 0, time, false);
+        if (direct) return;
         g.glBindFramebuffer(gl.READ_FRAMEBUFFER, r.frame.fbo);
         g.glBindFramebuffer(gl.DRAW_FRAMEBUFFER, target);
         g.glBlitFramebuffer(0, 0, @intCast(w), @intCast(h), 0, 0, @intCast(w), @intCast(h), gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    }
+
+    /// The frame's quads and instances.
+    fn upload(r: *Renderer) void {
+        const g = &gl.api;
+        const whole = r.quads.instances.items;
+        if (whole.len > 0) {
+            g.glBindBuffer(gl.ARRAY_BUFFER, r.vbo);
+            g.glBufferData(gl.ARRAY_BUFFER, @intCast(whole.len * stride), whole.ptr, gl.STREAM_DRAW);
+        }
+        const vertices = r.quads.vertices.items;
+        if (vertices.len == 0) return;
+        g.glBindVertexArray(r.quads_vao);
+        g.glBindBuffer(gl.ARRAY_BUFFER, r.quads_vbo);
+        g.glBufferData(gl.ARRAY_BUFFER, @intCast(vertices.len * @sizeOf(gl_quads.Vertex)), vertices.ptr, gl.STREAM_DRAW);
+        const indices = r.quads.indices.items;
+        g.glBufferData(gl.ELEMENT_ARRAY_BUFFER, @intCast(indices.len * @sizeOf([6]u32)), indices.ptr, gl.STREAM_DRAW);
     }
 
     fn drawSpan(r: *Renderer, instances: []const gpu.Instance, size: types.Size, scale: f32, begin: usize, last: usize, depth: usize, time: f64, skip_glass: bool) void {
@@ -183,7 +243,7 @@ pub const Renderer = struct {
         while (first < last) {
             var end = first;
             while (end < last and instances[end].kind != gpu.Kind.glass and instances[end].kind != gpu.Kind.layer_begin) end += 1;
-            r.drawRange(r.quad, size, scale, first, end - first, time);
+            r.drawRange(size, scale, first, end - first, time);
             if (end == last) break;
             if (instances[end].kind == gpu.Kind.glass) {
                 if (!skip_glass) r.drawPane(instances, end, size, scale, time);
@@ -202,11 +262,11 @@ pub const Renderer = struct {
                     if (instances[at].kind == gpu.Kind.glass) r.drawPane(instances, at, size, scale, time);
                 }
             }
-            while (r.groups.items.len <= depth) r.groups.append(std.heap.page_allocator, .{}) catch return;
+            while (r.groups.items.len <= depth) r.groups.append(allocator, .{}) catch return;
             var group = r.groups.items[depth];
-            group.reserve(r.frame.w, r.frame.h, true, r.bgra());
-            const parent = r.frame;
-            r.frame = group;
+            group.reserve(r.into.w, r.into.h, true, r.bgra());
+            const parent = r.into;
+            r.into = group;
             r.group_texture = 0;
             g.glActiveTexture(gl.TEXTURE0 + 2);
             g.glBindTexture(gl.TEXTURE_2D, 0);
@@ -214,11 +274,11 @@ pub const Renderer = struct {
             g.glClearColor(0, 0, 0, 0);
             g.glClear(gl.COLOR_BUFFER_BIT);
             r.drawSpan(instances, size, scale, end + 1, close, depth + 1, time, !masked);
-            r.groups.items[depth] = r.frame;
-            r.frame = parent;
+            r.groups.items[depth] = r.into;
+            r.into = parent;
             g.glBindFramebuffer(gl.FRAMEBUFFER, parent.fbo);
             r.group_texture = group.texture;
-            r.drawRange(r.quad, size, scale, close, 1, time);
+            r.drawRange(size, scale, close, 1, time);
             r.group_texture = 0;
             first = close + 1;
         }
@@ -252,9 +312,36 @@ pub const Renderer = struct {
         return .{ .bytes = bytes, .width = w, .height = h };
     }
 
-    /// Draws instances [first, first + count) with `prog`.
-    fn drawRange(r: *Renderer, prog: u32, size: types.Size, scale: f32, first: usize, count: usize, time: f64) void {
-        if (count == 0) return;
+    /// Draws instances [first, first + count).
+    fn drawRange(r: *Renderer, size: types.Size, scale: f32, first: usize, count: usize, time: f64) void {
+        for (r.quads.range(first, count)) |b| switch (b.program) {
+            .full => r.drawInstances(r.quad, size, scale, b, time),
+            else => r.drawQuads(size, scale, b),
+        };
+    }
+
+    fn drawQuads(r: *Renderer, size: types.Size, scale: f32, b: gl_quads.Batch) void {
+        const g = &gl.api;
+        const prog = r.quick.get(b.program);
+        g.glUseProgram(prog);
+        if (!r.set.contains(b.program)) {
+            r.set.insert(b.program);
+            g.glUniform2f(g.glGetUniformLocation(prog, "viewport"), size.w, size.h);
+            g.glUniform1f(g.glGetUniformLocation(prog, "scale"), scale);
+            bindTexture(prog, "atlas", 0, r.atlas);
+            g.glEnable(gl.BLEND);
+            g.glBlendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        }
+        if (b.program == .rounded) {
+            g.glUniform4f(g.glGetUniformLocation(prog, "clip"), b.clip[0], b.clip[1], b.clip[2], b.clip[3]);
+            g.glUniform1f(g.glGetUniformLocation(prog, "clip_round"), b.clip[4]);
+        }
+        g.glBindVertexArray(r.quads_vao);
+        g.glDrawElements(gl.TRIANGLES, @intCast(b.count * 6), gl.UNSIGNED_INT, b.first * @sizeOf([6]u32));
+    }
+
+    /// Draws the instances of `b` with `prog`.
+    fn drawInstances(r: *Renderer, prog: u32, size: types.Size, scale: f32, b: gl_quads.Batch, time: f64) void {
         const g = &gl.api;
         g.glUseProgram(prog);
         g.glUniform2f(g.glGetUniformLocation(prog, "viewport"), size.w, size.h);
@@ -262,16 +349,16 @@ pub const Renderer = struct {
         g.glUniform1f(g.glGetUniformLocation(prog, "time"), @floatCast(time));
         g.glBindVertexArray(r.vao);
         g.glBindBuffer(gl.ARRAY_BUFFER, r.vbo);
-        // The instances from `first` on: rect, colors, uv, clip, then the
+        // The instances from `b.first` on: rect, colors, uv, clip, then the
         // four floats after them.
-        for (0..12) |k| g.glVertexAttribPointer(@intCast(k), 4, gl.FLOAT, 0, stride, first * stride + k * 16);
+        for (0..12) |k| g.glVertexAttribPointer(@intCast(k), 4, gl.FLOAT, 0, stride, b.first * stride + k * 16);
         g.glEnable(gl.BLEND);
         // Premultiplied alpha: one, one minus source alpha.
         g.glBlendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
         bindTexture(prog, "atlas", 0, r.atlas);
         bindTexture(prog, "images", 1, r.images);
         bindTexture(prog, "group_layer", 2, r.group_texture);
-        g.glDrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, @intCast(count));
+        g.glDrawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, @intCast(b.count));
     }
 
     fn ensureGlass(r: *Renderer) bool {
@@ -303,7 +390,7 @@ pub const Renderer = struct {
     fn drawPane(r: *Renderer, instances: []const gpu.Instance, at: usize, size: types.Size, scale: f32, time: f64) void {
         if (!r.ensureGlass()) return;
         const g = &gl.api;
-        const b = glass.backdropFor(instances[at], scale, r.frame.w, r.frame.h) orelse return;
+        const b = glass.backdropFor(instances[at], scale, r.into.w, r.into.h) orelse return;
         const w: usize = @intCast(b.w);
         const h: usize = @intCast(b.h);
         r.a.reserve(w, h, false, r.bgra());
@@ -313,8 +400,8 @@ pub const Renderer = struct {
         g.glUseProgram(r.down);
         g.glUniform4i(g.glGetUniformLocation(r.down, "area"), b.area[0], b.area[1], b.area[2], b.area[3]);
         g.glUniform1i(g.glGetUniformLocation(r.down, "down"), b.down);
-        g.glUniform1i(g.glGetUniformLocation(r.down, "frame_height"), @intCast(r.frame.h));
-        pass(r.down, r.frame.texture, &r.a, b, w, h);
+        g.glUniform1i(g.glGetUniformLocation(r.down, "frame_height"), @intCast(r.into.h));
+        pass(r.down, r.into.texture, &r.a, b, w, h);
         if (b.sigma > 0) {
             g.glUseProgram(r.blur);
             g.glUniform1i(g.glGetUniformLocation(r.blur, "radius"), b.radius);
@@ -325,14 +412,16 @@ pub const Renderer = struct {
             g.glUniform2i(g.glGetUniformLocation(r.blur, "dir"), 0, 1);
             pass(r.blur, r.b.texture, &r.a, b, w, h);
         }
-        g.glBindFramebuffer(gl.FRAMEBUFFER, r.frame.fbo);
-        g.glViewport(0, 0, @intCast(r.frame.w), @intCast(r.frame.h));
+        g.glBindFramebuffer(gl.FRAMEBUFFER, r.into.fbo);
+        g.glViewport(0, 0, @intCast(r.into.w), @intCast(r.into.h));
         g.glUseProgram(r.pane);
         g.glUniform2f(g.glGetUniformLocation(r.pane, "origin"), @floatFromInt(b.area[0]), @floatFromInt(b.area[1]));
         g.glUniform2f(g.glGetUniformLocation(r.pane, "size"), @floatFromInt(b.w), @floatFromInt(b.h));
         g.glUniform1f(g.glGetUniformLocation(r.pane, "down"), @floatFromInt(b.down));
         bindTexture(r.pane, "backdrop", 2, r.a.texture);
-        r.drawRange(r.pane, size, scale, at, 1, time);
+        for (r.quads.range(at, 1)) |own| r.drawInstances(r.pane, size, scale, own, time);
+        // The passes took the atlas's place.
+        r.set = .empty;
     }
 
     /// One pass of a pane's backdrop: `prog` reading `src` into `dst`'s

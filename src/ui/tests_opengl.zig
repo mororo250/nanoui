@@ -104,6 +104,8 @@ test "the OpenGL renderer draws what the CPU renderer draws" {
     defer egl.deinit();
     if (!gl.load()) return error.SkipZigTest;
     try scenes(false);
+    try quickMatchesWhole(false);
+    try directMatchesCopied();
 }
 
 test "the OpenGL ES renderer draws what the CPU renderer draws" {
@@ -111,6 +113,132 @@ test "the OpenGL ES renderer draws what the CPU renderer draws" {
     defer egl.deinit();
     if (!gl.loadEs()) return error.SkipZigTest;
     try scenes(true);
+    try quickMatchesWhole(true);
+}
+
+/// Each kind of instance the quick programs draw, over what they are cut by,
+/// drawn by them and by shader.glsl alone: the same pixels.
+fn quickMatchesWhole(es: bool) !void {
+    const gpa = testing.allocator;
+    var random: std.Random.DefaultPrng = .init(13);
+    const some = random.random();
+    var glyphs: [64 * 64]u8 = undefined;
+    for (&glyphs, 0..) |*px, at| px.* = @truncate(at * 37 + at / 64 * 11);
+    var r = if (es) try Renderer.initEs() else try Renderer.init();
+    defer r.deinit();
+    r.sync(.{ .pixels = &glyphs, .size = 64 }, 1, .{}, 0);
+    const size: ui.Size = .{ .w = 320, .h = 240 };
+    var instances: std.ArrayList(gpu.Instance) = .empty;
+    defer instances.deinit(gpa);
+    for ([_]f32{ 1, 1.5, 2 }) |scale| for ([_]f32{ gpu.Kind.quad, gpu.Kind.text, gpu.Kind.segment, gpu.Kind.triangle, gpu.Kind.shadow, -1 }) |only| {
+        instances.clearRetainingCapacity();
+        try instances.append(gpa, .{ .rect = .{ 0, 0, 320, 240 }, .color = .{ 0.1, 0.2, 0.3, 1 } });
+        for (0..300) |_| try instances.append(gpa, anInstance(some, only));
+        var shots: [2]gpu.Pixels = undefined;
+        for (&shots, [_]bool{ true, false }) |*shot, whole| {
+            r.quads.whole_only = whole;
+            r.draw(instances.items, size, scale, .{ .r = 1, .g = 1, .b = 1, .a = 1 }, 0, 0);
+            shot.* = try r.read(gpa);
+        }
+        defer for (shots) |shot| shot.deinit(gpa);
+        var off: usize = 0;
+        var worst: u8 = 0;
+        for (shots[0].bytes, shots[1].bytes) |a, b| {
+            if (a != b) off += 1;
+            worst = @max(worst, if (a > b) a - b else b - a);
+        }
+        // A box drawn in parts has its edges rounded from other corners.
+        const parts = only == gpu.Kind.quad or only < 0;
+        const allowed = if (parts) shots[0].bytes.len / 500 else 0;
+        if (off > allowed or worst > 1) std.debug.print("OpenGL{s}, kind {d} at {d}: {d} of {d} channels off, at worst {d}\n", .{ if (es) " ES" else "", only, scale, off, shots[0].bytes.len, worst });
+        try testing.expect(off <= allowed and worst <= 1);
+        // And they were drawn with the quick programs.
+        try testing.expect(r.quads.vertices.items.len > 4 * 60);
+    };
+}
+
+/// A box, glyph, line or triangle (`only` one kind, or any): of any size, on
+/// whole pixels or between them, see-through or not, cut by a clip or not.
+fn anInstance(some: std.Random, only: f32) gpu.Instance {
+    const kinds = [_]f32{ gpu.Kind.quad, gpu.Kind.text, gpu.Kind.segment, gpu.Kind.triangle, gpu.Kind.shadow };
+    const kind = if (only >= 0) only else kinds[some.uintLessThan(usize, kinds.len)];
+    const whole = some.boolean();
+    const At = struct {
+        fn in(rng: std.Random, low: f32, high: f32, on_pixels: bool) f32 {
+            const v = low + (high - low) * rng.float(f32);
+            return if (on_pixels) @round(v) else v;
+        }
+    };
+    const x = At.in(some, -30, 300, whole);
+    const y = At.in(some, -30, 220, whole);
+    const reach: f32 = if (some.uintLessThan(u8, 4) == 0) 260 else 40;
+    const w = At.in(some, 1, reach, whole);
+    const h = At.in(some, 1, reach, whole);
+    var i: gpu.Instance = .{
+        .rect = .{ x, y, w, h },
+        .color = .{ some.float(f32), some.float(f32), some.float(f32), ([_]f32{ 0, 0.07, 0.5, 1, 1 })[some.uintLessThan(usize, 5)] },
+        .kind = kind,
+    };
+    if (kind == gpu.Kind.quad) {
+        i.radius = ([_]f32{ 0, 0, 3, 10, -6, 60, 7.3 })[some.uintLessThan(usize, 7)];
+        i.border_width = ([_]f32{ 0, 1, 2, 0.6 })[some.uintLessThan(usize, 4)];
+        i.border_color = .{ some.float(f32), some.float(f32), some.float(f32), ([_]f32{ 0, 0.4, 1 })[some.uintLessThan(usize, 3)] };
+    } else if (kind == gpu.Kind.shadow) {
+        i.radius = ([_]f32{ 0, 8, -6 })[some.uintLessThan(usize, 3)];
+        i.border_width = ([_]f32{ 0.5, 1, 6 })[some.uintLessThan(usize, 3)];
+    } else if (kind == gpu.Kind.text) {
+        const u = some.float(f32) * 0.5;
+        const v = some.float(f32) * 0.5;
+        i.uv = .{ u, v, u + 0.4, v + 0.3 };
+    } else {
+        i.uv = .{ x, y + if (some.boolean()) h else 0, x + w, y + h * some.float(f32) };
+        if (kind == gpu.Kind.segment) i.border_width = 0.4 + 4 * some.float(f32) else i.border_color = .{ x + w * some.float(f32), y + h, @floatFromInt(some.uintLessThan(u8, 8)), 0 };
+    }
+    switch (some.uintLessThan(u8, 6)) {
+        0 => i.clip = .{ @round(x + w * 0.3), @round(y - 5), @round(x + w * 0.8), @round(y + h * 0.7) },
+        1 => i.clip = .{ x + w * 0.31, y + h * 0.17, x + w + 9.3, y + h * 0.77 },
+        2 => {
+            i.clip = .{ @round(x - 4), @round(y - 4), @round(x + w * 0.9), @round(y + h + 40) };
+            i.clip_round = gpu.clipRound(8, @intCast(some.uintLessThan(u8, 16)));
+        },
+        3 => {
+            // A clip much as the box itself, as a card has for what is in it.
+            i.clip = .{ @round(x), @round(y), @round(x + w), @round(y + h) };
+            i.clip_round = gpu.clipRound(([_]f32{ 6, -9, 3 })[some.uintLessThan(usize, 3)], 15);
+        },
+        else => {},
+    }
+    return i;
+}
+
+/// `direct` draws into the target itself, to the pixels the copy would have;
+/// but not with glass, which reads the frame.
+fn directMatchesCopied() !void {
+    const g = &gl.api;
+    var r = try Renderer.init();
+    defer r.deinit();
+    var target: @TypeOf(r.frame) = .{};
+    defer target.deinit();
+    target.reserve(80, 60, true, gl.RGBA);
+    const base: gpu.Instance = .{ .rect = .{ 0, 0, 80, 60 }, .color = .{ 0.2, 0.4, 0.6, 1 } };
+    const box: gpu.Instance = .{ .rect = .{ 10, 10, 50, 30 }, .color = .{ 1, 0, 0, 1 }, .radius = 6 };
+    const pane: gpu.Instance = .{ .rect = .{ 20, 5, 40, 40 }, .color = .{ 1, 1, 1, 0.1 }, .uv = .{ 4, 4, 1, 1 }, .border_color = .{ 0, 1, 1, 1 }, .border_width = 2, .kind = gpu.Kind.glass };
+    for ([_][]const gpu.Instance{ &.{ base, box }, &.{ base, box, pane } }) |instances| {
+        var shots: [2][80 * 60 * 4]u8 = undefined;
+        for (&shots, [_]bool{ false, true }) |*shot, direct| {
+            r.direct = direct;
+            r.frame.deinit();
+            r.draw(instances, .{ .w = 80, .h = 60 }, 1, .black, target.fbo, 0);
+            // The renderer's own frame is made only for the glass.
+            try testing.expectEqual(!direct or instances.len == 3, r.frame.fbo != 0);
+            g.glBindFramebuffer(gl.READ_FRAMEBUFFER, target.fbo);
+            g.glReadPixels(0, 0, 80, 60, gl.RGBA, gl.UNSIGNED_BYTE, shot);
+        }
+        try testing.expectEqualSlices(u8, &shots[0], &shots[1]);
+        // The middle of the box, then of the background.
+        if (instances.len == 2) try testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, shots[1][(35 * 80 + 30) * 4 ..][0..4]);
+        try testing.expectEqualSlices(u8, &.{ 51, 102, 153, 255 }, shots[1][0..4]);
+    }
 }
 
 /// The scenes, drawn by both renderers.

@@ -505,6 +505,7 @@ test {
     _ = @import("tests_border.zig");
     _ = @import("tests_scrollbar.zig");
     if (@import("builtin").os.tag == .linux) _ = @import("tests_opengl.zig");
+    _ = @import("tests_gl_quads.zig");
     _ = @import("tt/raster.zig");
     _ = @import("tt/tests.zig");
     _ = @import("tt/tests_collection.zig");

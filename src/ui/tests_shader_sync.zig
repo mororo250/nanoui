@@ -20,7 +20,7 @@ const Source = struct {
 
 const sources = [_]Source{
     .{ .name = "Metal", .code = @embedFile("shader.metal") },
-    .{ .name = "OpenGL", .code = @embedFile("shader.glsl") },
+    .{ .name = "OpenGL", .code = @embedFile("shader.glsl") ++ "\n" ++ @embedFile("shader_shapes.glsl") },
     .{ .name = "D3D11", .code = @embedFile("shader.hlsl") ++ "\n" ++ @embedFile("corner_sdf.hlsl") },
     .{ .name = "CPU", .code = @embedFile("raster.zig") ++ "\n" ++ @embedFile("raster_shapes.zig") },
     .{ .name = "WebGPU", .code = @embedFile("shader.wgsl") ++ "\n" ++ @embedFile("shader_shapes.wgsl") },

@@ -86,6 +86,7 @@ export function createGL({ memory }) {
     glVertexAttribDivisor: (index, divisor) => gl.vertexAttribDivisor(index, divisor),
     glDrawArrays: (mode, first, count) => gl.drawArrays(mode, first, count),
     glDrawArraysInstanced: (mode, first, count, instances) => gl.drawArraysInstanced(mode, first, count, instances),
+    glDrawElements: (mode, count, kind, offset) => gl.drawElements(mode, count, kind, offset),
     glGenTextures: generate(() => gl.createTexture()),
     glBindTexture: (target, h) => gl.bindTexture(target, get(h)),
     glActiveTexture: unit => gl.activeTexture(unit),
