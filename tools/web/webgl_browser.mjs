@@ -225,20 +225,22 @@ export async function checkWebGL(browser, base, errors) {
     await wide.close();
   }
   {
-    // Only a driver that draws on the CPU, as this one, has its draws batched.
-    for (const gpu of [false, true]) {
+    // A driver that draws on the CPU, as this one, has its draws batched, and
+    // so has one the browser does not name; a GPU has not.
+    for (const [name, batched] of [[null, true], ['Generic Renderer', true], ['', true], ['ANGLE (AMD, AMD Radeon Graphics)', false]]) {
       const context = await browser.newContext({ viewport: { width: 420, height: 300 }, deviceScaleFactor: 2 });
-      await context.addInitScript(gpu => {
+      await context.addInitScript(told => {
         const { getParameter, drawElements } = WebGL2RenderingContext.prototype;
         window.batches = 0;
         WebGL2RenderingContext.prototype.drawElements = function (...args) { window.batches++; return drawElements.apply(this, args); };
         // UNMASKED_RENDERER_WEBGL
-        if (gpu) WebGL2RenderingContext.prototype.getParameter = function (name) { return name === 0x9246 ? 'ANGLE (AMD, AMD Radeon Graphics)' : getParameter.call(this, name); };
-      }, gpu);
+        if (told !== null) WebGL2RenderingContext.prototype.getParameter = function (name) { return name === 0x9246 ? told : getParameter.call(this, name); };
+      }, name);
       const page = await open(context, base + '/counter-webgl.html', errors);
       assert.equal(await renderer(page), 'WebGL2');
-      await matches(page, gpu ? 'on a GPU' : 'in software');
-      assert.equal(await page.evaluate(() => window.batches > 0), !gpu, gpu ? 'a GPU draws instances' : 'software draws batches');
+      const driver = name === null ? 'its own driver' : `a driver called "${name}"`;
+      await matches(page, driver);
+      assert.equal(await page.evaluate(() => window.batches > 0), batched, driver);
       await context.close();
     }
   }

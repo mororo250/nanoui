@@ -120,9 +120,14 @@ pub const Renderer = struct {
         return r;
     }
 
-    /// Whether the driver called `name` draws on the CPU.
+    /// Whether the driver called `name` draws on the CPU, or may: some browsers
+    /// tell no name, or one that stands for any. Batching for a GPU costs a
+    /// few milliseconds of a frame; not batching for a CPU, most of a second.
     pub fn drawsOnCpu(name: []const u8) bool {
-        for ([_][]const u8{ "SwiftShader", "llvmpipe", "softpipe", "Basic Render" }) |one| {
+        if (name.len == 0) return true;
+        const software = [_][]const u8{ "SwiftShader", "llvmpipe", "softpipe", "Basic Render", "Software Rasterizer", "Apple Software" };
+        const masked = [_][]const u8{ "Mozilla", "Generic Renderer", "WebKit WebGL" };
+        for (software ++ masked) |one| {
             if (std.mem.find(u8, name, one) != null) return true;
         }
         return false;

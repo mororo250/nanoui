@@ -175,13 +175,26 @@ test "glass and layers divide the draws, and a range has its own" {
     }
 }
 
-test "only a driver that draws on the CPU has its draws batched" {
+test "a driver that draws on the CPU, or that is not named, has its draws batched" {
     const drawsOnCpu = @import("opengl.zig").Renderer.drawsOnCpu;
     for ([_][]const u8{
         "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
         "llvmpipe, or similar",
+        "softpipe",
+        "Software Rasterizer",
+        "Apple Software Renderer",
         "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)",
-    }) |name| try testing.expect(drawsOnCpu(name));
-    for ([_][]const u8{ "ANGLE (AMD, AMD Radeon Graphics (radeonsi renoir ACO), OpenGL ES 3.2)", "Apple GPU", "WebKit WebGL", "" }) |name|
+        // What browsers say that tell nothing.
+        "",
+        "Mozilla",
+        "Generic Renderer",
+        "WebKit WebGL",
+    }) |name| {
+        errdefer std.log.err("{s}", .{name});
+        try testing.expect(drawsOnCpu(name));
+    }
+    for ([_][]const u8{ "ANGLE (AMD, AMD Radeon Graphics (radeonsi renoir ACO), OpenGL ES 3.2)", "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)", "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)", "ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)", "GeForce GTX 980, or similar", "Radeon R9 200 Series, or similar", "Intel(R) HD Graphics, or similar", "Mali-G78", "Adreno (TM) 640", "Apple GPU" }) |name| {
+        errdefer std.log.err("{s}", .{name});
         try testing.expect(!drawsOnCpu(name));
+    }
 }
