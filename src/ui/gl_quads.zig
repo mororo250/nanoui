@@ -68,8 +68,6 @@ pub const Quads = struct {
     /// The frame's pixels.
     w: f32 = 0,
     h: f32 = 0,
-    /// Draw nothing but `full`: the pixels the others must match.
-    whole_only: bool = false,
     source: usize = 0,
     /// Set while adding a box that the rounded corners of its clip cut: the
     /// clip, and what is between the corners.
@@ -100,7 +98,7 @@ pub const Quads = struct {
         q.open = 0;
         try q.top.reset(gpa, w, h, scale);
         var start: usize = 0;
-        while (!q.whole_only and start < instances.len and q.covers(&instances[start])) : (start += 1) {
+        while (start < instances.len and q.covers(&instances[start])) : (start += 1) {
             const c = instances[start].color;
             q.clear = .{ .r = c[0], .g = c[1], .b = c[2], .a = 1 };
         }
@@ -157,7 +155,7 @@ pub const Quads = struct {
             q.open = @intCast(q.batches.items.len);
             return;
         }
-        if (q.whole_only or !plain(i)) return q.entire(gpa, i);
+        if (!plain(i)) return q.entire(gpa, i);
         const is_box = i.kind == Kind.quad;
         const border = is_box and bordered(i);
         if (i.color[3] == 0 and !border) return;

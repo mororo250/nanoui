@@ -76,6 +76,9 @@ pub const Options = struct {
     browser_glyphs: bool = true,
 };
 
+/// The driver behind the page's WebGL2, as far as the browser tells.
+extern "nanoui_gl" fn renderer_name(out: [*]u8, max: usize) usize;
+
 pub const Surface = struct {
     gpa: std.mem.Allocator,
     ctx: ui.Context,
@@ -278,6 +281,8 @@ pub const Surface = struct {
         s.webgl = try opengl.Renderer.initEs();
         // The browser copies the canvas once a frame is drawn, and keeps none.
         s.webgl.?.direct = true;
+        var name: [256]u8 = undefined;
+        if (opengl.Renderer.drawsOnCpu(name[0..renderer_name(&name, name.len)])) try s.webgl.?.batch();
         s.text.images.device_side = opengl.Renderer.maxTextureSide();
         s.redraw();
     }

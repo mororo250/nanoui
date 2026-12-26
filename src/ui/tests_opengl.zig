@@ -70,9 +70,14 @@ const Limits = struct { mean: f64, worst: u8, off_in: usize };
 /// Draws the Tester's last frame with OpenGL and with the CPU renderer,
 /// and expects them within `limits`.
 fn compare(t: *ui.Tester, limits: Limits, es: bool) !void {
+    for ([_]bool{ false, true }) |batched| try compareDrawn(t, limits, es, batched);
+}
+
+fn compareDrawn(t: *ui.Tester, limits: Limits, es: bool, batched: bool) !void {
     const gpa = testing.allocator;
     var r = if (es) try Renderer.initEs() else try Renderer.init();
     defer r.deinit();
+    if (batched) try r.batch();
     r.sync(t.text.atlas.mask(), t.text.atlas.generation, t.text.images.pictures(), t.text.images.generation);
     r.draw(t.instances.items, t.size, t.scale, t.theme.background, 0, t.ctx.time);
     const ours = try r.read(gpa);
@@ -126,6 +131,7 @@ fn quickMatchesWhole(es: bool) !void {
     for (&glyphs, 0..) |*px, at| px.* = @truncate(at * 37 + at / 64 * 11);
     var r = if (es) try Renderer.initEs() else try Renderer.init();
     defer r.deinit();
+    try r.batch();
     r.sync(.{ .pixels = &glyphs, .size = 64 }, 1, .{}, 0);
     const size: ui.Size = .{ .w = 320, .h = 240 };
     var instances: std.ArrayList(gpu.Instance) = .empty;
@@ -135,8 +141,8 @@ fn quickMatchesWhole(es: bool) !void {
         try instances.append(gpa, .{ .rect = .{ 0, 0, 320, 240 }, .color = .{ 0.1, 0.2, 0.3, 1 } });
         for (0..300) |_| try instances.append(gpa, anInstance(some, only));
         var shots: [2]gpu.Pixels = undefined;
-        for (&shots, [_]bool{ true, false }) |*shot, whole| {
-            r.quads.whole_only = whole;
+        for (&shots, [_]bool{ false, true }) |*shot, batched| {
+            r.batched = batched;
             r.draw(instances.items, size, scale, .{ .r = 1, .g = 1, .b = 1, .a = 1 }, 0, 0);
             shot.* = try r.read(gpa);
         }

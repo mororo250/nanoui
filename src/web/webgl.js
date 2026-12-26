@@ -23,6 +23,13 @@ export function createGL({ memory }) {
   const imports = {
     glGetError: () => gl.getError(),
     glGetString: () => 0,
+    renderer_name(out, max) {
+      let name = gl.getParameter(gl.RENDERER) ?? "";
+      // Chrome and Safari tell only who asks for it; Firefox warns who does.
+      const info = name.startsWith("WebKit") && gl.getExtension("WEBGL_debug_renderer_info");
+      if (info) name = gl.getParameter(info.UNMASKED_RENDERER_WEBGL) ?? "";
+      return encoder.encodeInto(name, bytes(out, max)).written;
+    },
     glGetIntegerv(name, out) { ints(out)[0] = gl.getParameter(name); },
     glViewport: (x, y, w, h) => gl.viewport(x, y, w, h),
     glClearColor: (r, g, b, a) => gl.clearColor(r, g, b, a),

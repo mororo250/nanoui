@@ -174,3 +174,14 @@ test "glass and layers divide the draws, and a range has its own" {
         try testing.expectEqual(kind, q.instances.items[own[0].first].kind);
     }
 }
+
+test "only a driver that draws on the CPU has its draws batched" {
+    const drawsOnCpu = @import("opengl.zig").Renderer.drawsOnCpu;
+    for ([_][]const u8{
+        "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+        "llvmpipe, or similar",
+        "ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)",
+    }) |name| try testing.expect(drawsOnCpu(name));
+    for ([_][]const u8{ "ANGLE (AMD, AMD Radeon Graphics (radeonsi renoir ACO), OpenGL ES 3.2)", "Apple GPU", "WebKit WebGL", "" }) |name|
+        try testing.expect(!drawsOnCpu(name));
+}

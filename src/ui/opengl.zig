@@ -1,6 +1,6 @@
 //! The OpenGL renderer (3.3 core, or OpenGL ES 3 on Android and, as WebGL2,
-//! in the browser), as metal.zig draws: quads in as few draws as
-//! gl_quads.zig needs, split by panes of glass, each of which reads what was
+//! in the browser), as metal.zig draws: instanced quads, or what
+//! gl_quads.zig makes of them (`batch`), split by panes of glass, each of which reads what was
 //! drawn before it. The frame is drawn into a texture of the renderer's own
 //! (so that glass can read it), then copied to the target framebuffer; or
 //! right into that, where `direct` allows it. A context must be current; `gl.load` (or `gl.loadEs`, `gl.loadWeb`) must have succeeded.
@@ -55,6 +55,8 @@ pub const Renderer = struct {
     /// the frame's size and nothing kept from the last one. `read` has no
     /// such frame.
     direct: bool = false,
+    /// Draw with `quads`: see `batch`.
+    batched: bool = false,
     quad: u32,
     /// The programs of `quads`; 0 for `full`, which is `quad`'s.
     quick: std.EnumArray(gl_quads.Program, u32) = .initFill(0),
@@ -104,9 +106,6 @@ pub const Renderer = struct {
         // Compile only the quads' programs up front; Liquid Glass programs
         // are compiled lazily on the first glass pane (`ensureGlass`).
         r.quad = try program(es, "QUAD_VS", "QUAD_FS");
-        r.quick.set(.flat, try program(es, "FLAT_VS", "FLAT_FS"));
-        inline for (.{ .box, .rounded, .shadow, .glyph, .shape }, .{ "BOX_FS", "ROUNDED_FS", "SHADOW_FS", "GLYPH_FS", "SHAPE_FS" }) |kind, fs|
-            r.quick.set(kind, try program(es, "QUICK_VS", fs));
         g.glGenVertexArrays(1, &r.vao);
         g.glGenVertexArrays(1, &r.empty_vao);
         g.glGenBuffers(1, &r.vbo);
@@ -116,6 +115,27 @@ pub const Renderer = struct {
             g.glEnableVertexAttribArray(@intCast(k));
             g.glVertexAttribDivisor(@intCast(k), 1);
         }
+        // Until a picture comes, one transparent texel stands in.
+        r.images = newTexture(gl.RGBA8, 1, 1, r.bgra(), &[4]u8{ 0, 0, 0, 0 }, gl.LINEAR);
+        return r;
+    }
+
+    /// Whether the driver called `name` draws on the CPU.
+    pub fn drawsOnCpu(name: []const u8) bool {
+        for ([_][]const u8{ "SwiftShader", "llvmpipe", "softpipe", "Basic Render" }) |one| {
+            if (std.mem.find(u8, name, one) != null) return true;
+        }
+        return false;
+    }
+
+    /// Draws from now on in as few and as plain draws as gl_quads.zig finds.
+    /// For a driver that draws on the CPU, where it saves most of a frame's
+    /// time; a GPU gains less than finding them takes.
+    pub fn batch(r: *Renderer) !void {
+        const g = &gl.api;
+        r.quick.set(.flat, try program(r.es, "FLAT_VS", "FLAT_FS"));
+        inline for (.{ .box, .rounded, .shadow, .glyph, .shape }, .{ "BOX_FS", "ROUNDED_FS", "SHADOW_FS", "GLYPH_FS", "SHAPE_FS" }) |kind, fs|
+            r.quick.set(kind, try program(r.es, "QUICK_VS", fs));
         g.glGenVertexArrays(1, &r.quads_vao);
         g.glGenBuffers(1, &r.quads_vbo);
         g.glGenBuffers(1, &r.indices);
@@ -127,9 +147,7 @@ pub const Renderer = struct {
             g.glEnableVertexAttribArray(k);
             g.glVertexAttribPointer(k, floats, gl.FLOAT, 0, @sizeOf(gl_quads.Vertex), @offsetOf(gl_quads.Vertex, name));
         }
-        // Until a picture comes, one transparent texel stands in.
-        r.images = newTexture(gl.RGBA8, 1, 1, r.bgra(), &[4]u8{ 0, 0, 0, 0 }, gl.LINEAR);
-        return r;
+        r.batched = true;
     }
 
     /// The longest side a texture may have here.
@@ -190,7 +208,7 @@ pub const Renderer = struct {
         const g = &gl.api;
         const w: usize = @intFromFloat(@max(1, @round(size.w * scale)));
         const h: usize = @intFromFloat(@max(1, @round(size.h * scale)));
-        r.quads.build(allocator, instances, w, h, scale, clear) catch return;
+        if (r.batched) r.quads.build(allocator, instances, w, h, scale, clear) catch return;
         const direct = r.direct and for (instances) |*i| {
             if (i.kind == gpu.Kind.glass) break false;
         } else true;
@@ -207,10 +225,10 @@ pub const Renderer = struct {
         g.glViewport(0, 0, @intCast(w), @intCast(h));
         // Opaque, but a clear of nothing at all is kept (a transparent
         // window's, whose GL area has an alpha channel).
-        const color = r.quads.clear;
+        const color = if (r.batched) r.quads.clear else clear;
         g.glClearColor(color.r, color.g, color.b, if (color.a == 0) 0 else 1);
         g.glClear(gl.COLOR_BUFFER_BIT);
-        r.upload();
+        r.upload(instances);
         r.set = .empty;
         r.group_texture = 0;
         r.drawSpan(instances, size, scale, 0, instances.len, 0, time, false);
@@ -220,14 +238,15 @@ pub const Renderer = struct {
         g.glBlitFramebuffer(0, 0, @intCast(w), @intCast(h), 0, 0, @intCast(w), @intCast(h), gl.COLOR_BUFFER_BIT, gl.NEAREST);
     }
 
-    /// The frame's quads and instances.
-    fn upload(r: *Renderer) void {
+    /// The frame's instances, and its quads where they are `batched`.
+    fn upload(r: *Renderer, instances: []const gpu.Instance) void {
         const g = &gl.api;
-        const whole = r.quads.instances.items;
+        const whole = if (r.batched) r.quads.instances.items else instances;
         if (whole.len > 0) {
             g.glBindBuffer(gl.ARRAY_BUFFER, r.vbo);
             g.glBufferData(gl.ARRAY_BUFFER, @intCast(whole.len * stride), whole.ptr, gl.STREAM_DRAW);
         }
+        if (!r.batched) return;
         const vertices = r.quads.vertices.items;
         if (vertices.len == 0) return;
         g.glBindVertexArray(r.quads_vao);
@@ -314,7 +333,9 @@ pub const Renderer = struct {
 
     /// Draws instances [first, first + count).
     fn drawRange(r: *Renderer, size: types.Size, scale: f32, first: usize, count: usize, time: f64) void {
-        for (r.quads.range(first, count)) |b| switch (b.program) {
+        if (count == 0) return;
+        const all: gl_quads.Batch = .{ .program = .full, .first = first, .count = count, .source = first };
+        for (if (r.batched) r.quads.range(first, count) else &.{all}) |b| switch (b.program) {
             .full => r.drawInstances(r.quad, size, scale, b, time),
             else => r.drawQuads(size, scale, b),
         };
@@ -419,7 +440,8 @@ pub const Renderer = struct {
         g.glUniform2f(g.glGetUniformLocation(r.pane, "size"), @floatFromInt(b.w), @floatFromInt(b.h));
         g.glUniform1f(g.glGetUniformLocation(r.pane, "down"), @floatFromInt(b.down));
         bindTexture(r.pane, "backdrop", 2, r.a.texture);
-        for (r.quads.range(at, 1)) |own| r.drawInstances(r.pane, size, scale, own, time);
+        const own: gl_quads.Batch = if (r.batched) r.quads.range(at, 1)[0] else .{ .program = .full, .first = at, .count = 1, .source = at };
+        r.drawInstances(r.pane, size, scale, own, time);
         // The passes took the atlas's place.
         r.set = .empty;
     }
