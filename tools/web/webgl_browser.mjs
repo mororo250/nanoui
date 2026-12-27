@@ -183,6 +183,30 @@ async function drawsLarger(browser, base, errors) {
   await context.close();
 }
 
+// A frame like the last asks for no memory.
+async function steadyFrame(browser, base, errors) {
+  const context = await browser.newContext({ viewport: { width: 420, height: 900 }, deviceScaleFactor: 2 });
+  const page = await open(context, base + '/allocation-probe.html', errors);
+  assert.equal(await renderer(page), 'WebGL2');
+  await page.getByRole('button', { name: 'Button 3', exact: true }).waitFor({ state: 'attached' });
+  const calls = await page.evaluate(async () => {
+    const { host, exports } = window.nanoui;
+    const draw = async n => {
+      const end = exports.nanoui_web_frames() + n;
+      while (exports.nanoui_web_frames() < end) {
+        host.requestFrame();
+        await new Promise(requestAnimationFrame);
+      }
+      return exports.allocation_calls();
+    };
+    const warm = await draw(20);
+    return { warm, steady: await draw(30) - warm };
+  });
+  assert.ok(calls.warm > 0, 'the first frames ask for memory');
+  assert.equal(calls.steady, 0, 'a frame like the last asks for no memory');
+  await context.close();
+}
+
 export async function checkWebGL(browser, base, errors) {
   const context = await browser.newContext({ viewport: { width: 420, height: 300 }, deviceScaleFactor: 2 });
   {
@@ -364,6 +388,7 @@ export async function checkWebGL(browser, base, errors) {
     await dense.close();
   }
   await drawsLarger(browser, base, errors);
+  await steadyFrame(browser, base, errors);
   {
     const page = await open(context, base + '/counter-webgl.html', errors, () => {});
     await page.waitForFunction(() => window.nanoui.gpu?.stats.frames > 0);

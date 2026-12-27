@@ -179,6 +179,11 @@ pub fn addWebDemo(b: *std.Build, version: []const u8) void {
         const exe = b.addExecutable(.{ .name = b.fmt("{s}-webgl", .{name}), .root_module = root });
         step.dependOn(web.install(b, exe, b.path(".")));
     }
+    const allocation_probe = b.addExecutable(.{
+        .name = "allocation-probe",
+        .root_module = b.createModule(.{ .root_source_file = b.path("tools/web/allocation_probe.zig"), .target = target, .optimize = .ReleaseSmall, .single_threaded = true, .imports = &.{.{ .name = "nanoui", .module = webgl_core }} }),
+    });
+    step.dependOn(web.install(b, allocation_probe, b.path(".")));
     for ([_][]const u8{ "counter", "gallery", "collection-picker" }) |name| {
         const root = b.createModule(.{ .root_source_file = b.path(b.fmt("examples/{s}/main.zig", .{name})), .target = target, .optimize = .ReleaseSmall, .single_threaded = true, .imports = &.{.{ .name = "nanoui", .module = core }} });
         const exe = b.addExecutable(.{ .name = name, .root_module = root });

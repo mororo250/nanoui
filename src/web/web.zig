@@ -90,6 +90,8 @@ pub const Surface = struct {
     pixels: std.ArrayList(u8) = .empty,
     files: file_bridge.State = .{},
     instances: std.ArrayList(gpu.Instance) = .empty,
+    /// What `interaction.publish` makes of a frame.
+    semantics_memory: std.heap.ArenaAllocator,
     size: ui.Size,
     scale: f32,
     /// The canvas's size in pixels, where the frame is drawn larger (WebGL2).
@@ -329,6 +331,7 @@ pub const Surface = struct {
         s.pixels.deinit(s.gpa);
         s.files.deinit(s.gpa);
         s.instances.deinit(s.gpa);
+        s.semantics_memory.deinit();
         s.ctx.deinit();
         s.text.deinit();
         s.gpa.destroy(s);
@@ -352,6 +355,7 @@ pub fn mount(view: ui.View, options: Options) !*Surface {
         .ctx = undefined,
         .text = .init(options.allocator),
         .view = view,
+        .semantics_memory = .init(options.allocator),
         .renderer = if (webgl or cpu_backend()) null else try webgpu.Renderer.init(),
         .size = .{ .w = options.width, .h = options.height },
         .scale = options.scale,

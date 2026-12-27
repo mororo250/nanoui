@@ -477,6 +477,10 @@ pub fn requestClose(c: *Context) void {
     c.changed = true;
 }
 
+/// What an arena reset every frame keeps of its memory for the next: all that a
+/// usual frame takes, so that it asks for none, and no more after a huge one.
+pub const kept_frame_memory: std.heap.ArenaAllocator.ResetMode = .{ .retain_with_limit = 16 * 1024 * 1024 };
+
 /// Starts building a frame: the root fills the window.
 pub fn begin(c: *Context) void {
     c.noteModality();
@@ -494,7 +498,8 @@ pub fn begin(c: *Context) void {
         std.mem.indexOfScalar(u64, c.last_focusable_ids.items, c.input.a11y_press) != null)
         c.focus = c.input.a11y_press;
     @import("scroll.zig").updateScrollbarDrag(c);
-    _ = c.arena.reset(.retain_capacity);
+    // Not at the frame's end: events until this one read what it built.
+    _ = c.arena.reset(kept_frame_memory);
     c.textures.clearRetainingCapacity();
     c.gradients.clearRetainingCapacity();
     c.nodes.clearRetainingCapacity();

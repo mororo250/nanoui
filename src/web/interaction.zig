@@ -51,9 +51,9 @@ var text_bytes: [64 * 1024]u8 = undefined;
 
 pub fn publish(s: *web.Surface) void {
     if (!semantics_enabled()) return;
-    var arena = std.heap.ArenaAllocator.init(s.gpa);
-    defer arena.deinit();
-    const a = arena.allocator();
+    // Not the frame's own arena, which a frame that only scrolls does not reset.
+    _ = s.semantics_memory.reset(@import("../ui/context_hooks.zig").kept_frame_memory);
+    const a = s.semantics_memory.allocator();
     var tree: std.ArrayList(ui.access.Element) = .empty;
     ui.access.tree(&s.ctx, a, &tree) catch return;
     const items = a.alloc(Item, tree.items.len) catch return;
