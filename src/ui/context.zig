@@ -133,6 +133,8 @@ const Memory = struct { bytes: [48]u8 align(16), frame: u64 };
 pub const Context = struct {
     gpa: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
+    /// How much of `arena` recent frames used.
+    frame_memory: @import("frame_memory.zig").FrameMemory = .{},
     text: *text.TextSystem,
     theme: Theme = .light,
     theme_chosen: ?Theme = null, // the view's own choice; null: the system's

@@ -92,6 +92,7 @@ pub const Surface = struct {
     instances: std.ArrayList(gpu.Instance) = .empty,
     /// What `interaction.publish` makes of a frame.
     semantics_memory: std.heap.ArenaAllocator,
+    semantics_use: @import("../ui/frame_memory.zig").FrameMemory = .{},
     size: ui.Size,
     scale: f32,
     /// The canvas's size in pixels, where the frame is drawn larger (WebGL2).
