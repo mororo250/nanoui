@@ -29,21 +29,23 @@ pub const State = struct {
     scroll_delta: bool = false,
     /// `ui.list` built this frame: its rows are not all in the tree.
     virtual_list: bool = false,
-    /// Last painted scene, for a scroll that only moved.
-    scroll_scene: std.ArrayList(gpu.Instance) = .empty,
+    /// How many of the surface's instances are the last painted scene, which a
+    /// scroll that only moved shifts where they are. A surface may add its own
+    /// after them.
+    scroll_scene: usize = 0,
     scroll_offsets: std.ArrayList(ScrollOffset) = .empty,
     scroll_scene_ok: bool = false,
     host_theme: Theme = .light,
 
     pub fn deinit(s: *State, gpa: std.mem.Allocator) void {
-        s.scroll_scene.deinit(gpa);
         s.scroll_offsets.deinit(gpa);
     }
 };
 
-pub fn store(c: *Context, instances: *std.ArrayList(gpu.Instance), theme: Theme) void {
+pub fn store(c: *Context, instances: *const std.ArrayList(gpu.Instance), theme: Theme) void {
     const rs = &c.retain;
     rs.scroll_scene_ok = false;
+    rs.scroll_scene = 0;
     rs.scroll_offsets.clearRetainingCapacity();
     // A loader's later tick (`frame_in`) is not a scene change. Treating it
     // as one rebuilds the window on every wheel event.
@@ -52,8 +54,7 @@ pub fn store(c: *Context, instances: *std.ArrayList(gpu.Instance), theme: Theme)
     // Every node hangs from the root (`addNode`), so one pass over the nodes
     // finds every scroll box; one that cannot be shifted keeps the whole
     // scene from being stored. A window without one has nothing a later
-    // scroll could shift: it stores nothing, rather than copying every
-    // instance on every idle frame.
+    // scroll could shift.
     var i: u32 = 0;
     while (i < c.nodes.items.len) : (i += 1) {
         const n = c.node(i);
@@ -71,8 +72,7 @@ pub fn store(c: *Context, instances: *std.ArrayList(gpu.Instance), theme: Theme)
         }) catch return;
     }
     if (rs.scroll_offsets.items.len == 0) return;
-    rs.scroll_scene.clearRetainingCapacity();
-    rs.scroll_scene.appendSlice(c.gpa, instances.items) catch return;
+    rs.scroll_scene = instances.items.len;
     c.work.scenes_stored += 1;
     rs.host_theme = theme;
     rs.scroll_scene_ok = true;
@@ -83,7 +83,7 @@ pub fn store(c: *Context, instances: *std.ArrayList(gpu.Instance), theme: Theme)
 pub fn shift(c: *Context, instances: *std.ArrayList(gpu.Instance), size: types.Size, scale: f32, theme: Theme) bool {
     const rs = &c.retain;
     defer rs.scroll_delta = false;
-    if (!rs.scroll_delta or !rs.scroll_scene_ok or rs.scroll_scene.items.len == 0) return false;
+    if (!rs.scroll_delta or !rs.scroll_scene_ok or rs.scroll_scene == 0 or instances.items.len < rs.scroll_scene) return false;
     if (!std.meta.eql(rs.host_theme, theme)) return false;
     if (c.size.w != size.w or c.size.h != size.h or c.scale != scale) return false;
     const quiet = c.input.pressed or c.input.released or c.input.pointer_cancelled or c.input.secondary or c.input.key != null or c.input.chars.len != 0 or c.input.ops.len != 0 or c.input.shortcut != null or c.input.zoom != 1 or c.input.pan.x != 0 or c.input.pan.y != 0;
@@ -103,8 +103,7 @@ pub fn shift(c: *Context, instances: *std.ArrayList(gpu.Instance), size: types.S
     const dy = moved.next - moved.prev;
     if (dy == 0) return false;
     const index = scrollIndex(c, moved.id) orelse return false;
-    instances.clearRetainingCapacity();
-    instances.appendSlice(c.gpa, rs.scroll_scene.items) catch return false;
+    instances.shrinkRetainingCapacity(rs.scroll_scene);
     const view = moved.view;
     for (instances.items) |*it| {
         if (!clipInView(it.clip, view)) continue;
@@ -127,11 +126,6 @@ pub fn shift(c: *Context, instances: *std.ArrayList(gpu.Instance), size: types.S
     // The thumb tracks the offset; placeThumb restores its exact y and height.
     placeThumb(c, instances, index, view, moved.next);
     if (rs.scroll_offsets.items.len > moved.slot) rs.scroll_offsets.items[moved.slot].y = moved.next;
-    rs.scroll_scene.clearRetainingCapacity();
-    rs.scroll_scene.appendSlice(c.gpa, instances.items) catch {
-        rs.scroll_scene_ok = false;
-        return true;
-    };
     c.stats.nodes = c.nodes.items.len;
     c.stats.instances = instances.items.len;
     c.stats.passes = 0;

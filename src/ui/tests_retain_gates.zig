@@ -75,7 +75,7 @@ test "an idle window with nothing to scroll copies no scene" {
     for (0..3) |_| t.frame();
     try expectWork(before, t.ctx.work, 3, 0, 0);
     try testing.expect(!t.ctx.retain.scroll_scene_ok);
-    try testing.expectEqual(@as(usize, 0), t.ctx.retain.scroll_scene.items.len);
+    try testing.expectEqual(@as(usize, 0), t.ctx.retain.scroll_scene);
 
     // A scroll box appearing later is stored on its first idle frame.
     s.scroll = true;
@@ -130,4 +130,23 @@ test "a shifted scene draws what a rebuilt one would" {
     const got = try shifted.render(testing.allocator);
     defer got.deinit(testing.allocator);
     try testing.expectEqualSlices(u8, want.bytes, got.bytes);
+}
+
+test "what a surface draws over the scene does not scroll with it" {
+    var a: Rows = .{ .n = 60 };
+    var b: Rows = .{ .n = 60 };
+    var plain: ui.Tester = undefined;
+    try plain.init(testing.allocator, .init(&a, Rows.view), .{ .width = 240, .height = 160 });
+    defer plain.deinit();
+    var covered: ui.Tester = undefined;
+    try covered.init(testing.allocator, .init(&b, Rows.view), .{ .width = 240, .height = 160 });
+    defer covered.deinit();
+    for (0..3) |_| {
+        // As selection handles on a phone: added after the frame, each frame.
+        for (0..200) |_| try covered.instances.append(testing.allocator, .{ .rect = .{ 20, 20, 9, 9 }, .color = .{ 1, 0, 0, 1 } });
+        plain.scroll(100, 80, -28);
+        covered.scroll(100, 80, -28);
+        try testing.expect(covered.ctx.stats.retained);
+        try testing.expectEqualSlices(u8, std.mem.sliceAsBytes(plain.instances.items), std.mem.sliceAsBytes(covered.instances.items));
+    }
 }
