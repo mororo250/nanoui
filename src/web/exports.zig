@@ -9,11 +9,15 @@ export fn nanoui_web_frame(time: f64) u32 {
     return @intFromBool(s.frame(time));
 }
 
-export fn nanoui_web_resize(w: u32, h: u32, scale: f32) void {
+/// A canvas of `w` by `h` pixels, `scale` of them a point. With `draw_scale`
+/// above that, WebGL2 draws the frame at it and averages it down.
+export fn nanoui_web_resize(w: u32, h: u32, scale: f32, draw_scale: f32) void {
     const s = web.active orelse return;
     if (scale <= 0) return;
     s.size = .{ .w = @as(f32, @floatFromInt(w)) / scale, .h = @as(f32, @floatFromInt(h)) / scale };
-    s.scale = scale;
+    const larger = draw_scale > scale;
+    s.scale = if (larger) draw_scale else scale;
+    s.output = if (larger) .{ w, h } else null;
     s.requestFrame();
 }
 

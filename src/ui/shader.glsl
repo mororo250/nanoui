@@ -1,7 +1,7 @@
 // shader.metal and glass.metal in GLSL 3.30, and GLSL ES 3.00 for OpenGL
 // ES (Android, WebGL2), for the OpenGL renderer (opengl.zig), which builds
 // each program from this file with one of QUAD_VS, QUAD_FS, GLASS_FS, PASS_VS,
-// DOWN_FS or BLUR_FS defined, after shader_shapes.glsl; shader_quick.glsl has the
+// DOWN_FS, BLUR_FS or RESOLVE_FS defined, after shader_shapes.glsl; shader_quick.glsl has the
 // programs most of a frame is drawn with. The frame is drawn upside down as GL keeps
 // it (row 0 at the bottom); the instances' points and the backdrop's
 // texels are top down, as in Metal.
@@ -416,6 +416,17 @@ void main() {
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+#endif
+
+#if defined(RESOLVE_FS)
+// The frame in fewer pixels, size of them.
+uniform vec2 size;
+uniform sampler2D src;
+out vec4 frag;
+
+void main() {
+    frag = texture(src, gl_FragCoord.xy / size);
 }
 #endif
 

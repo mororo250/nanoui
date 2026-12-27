@@ -202,9 +202,17 @@ Canvas 2D, at startup and after a host-owned device is lost. A WebGL2 renderer
 that cannot start is passed over too. Either option works without the other. In
 a build without WebGL2, `webglFallback` does nothing.
 
-WebGL2 draws at the full backing scale: `cpuMaxScale` is Canvas 2D's. When the
-browser takes the context away, the view waits and keeps its state, and its
-renderer is made again once the context is restored. If that takes more than
+WebGL2 draws at the full backing scale: `cpuMaxScale` is Canvas 2D's.
+
+`minScale: 2` draws with at least two pixels a point, so that text and edges
+are as smooth on a screen with one. WebGL2 averages them down to the screen's
+before the browser has them. A larger canvas would leave that to the browser,
+which copies all of it for every frame: on a CPU that takes longer than drawing.
+WebGPU and Canvas 2D do use a larger canvas. Screens zoomed out below 1 are left
+alone, and a frame is never larger than a texture may be.
+
+When the browser takes the context away, the view waits and keeps its state, and
+its renderer is made again once the context is restored. If that takes more than
 five seconds, the view goes on with Canvas 2D in a fresh canvas, and stays
 there. Without `cpuFallback`, `onError` is called and the view keeps waiting.
 `onDeviceLost` reports this loss too, but the app has nothing to replace:

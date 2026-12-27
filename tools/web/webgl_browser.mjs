@@ -71,6 +71,118 @@ const refuseShaders = () => {
 const renderer = page => page.evaluate(() => window.nanoui.host.renderer);
 const count = (page, value) => page.waitForFunction(n => Number(window.nanoui.exports.counter_value()) === n, value);
 
+// The screen's pixels against the average of the CPU renderer's larger frame.
+async function averages(page, message) {
+  await idle(page);
+  const png = await page.screenshot({ scale: 'device' });
+  const result = await page.evaluate(async data => {
+    const { exports: e, canvas: { width, height } } = window.nanoui;
+    const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${data}`)).blob());
+    const scratch = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    scratch.drawImage(bitmap, 0, 0);
+    const rgba = scratch.getImageData(0, 0, width, height).data;
+    // Making it may move the memory.
+    const at = e.nanoui_web_snapshot();
+    if (!at) throw new Error('CPU snapshot failed');
+    const larger = new Uint8Array(e.memory.buffer, at, width * height * 16);
+    let sum = 0, off = 0, detail = 0;
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let k = 0; k < 3; k++) {
+      const first = (y * width * 2 + x) * 8 + 2 - k, row = width * 8;
+      const four = [larger[first], larger[first + 4], larger[first + row], larger[first + row + 4]];
+      const d = Math.abs(rgba[(y * width + x) * 4 + k] - (four[0] + four[1] + four[2] + four[3]) / 4);
+      sum += d;
+      off += Number(d > 8);
+      detail += Number(Math.max(...four) - Math.min(...four) > 32);
+    }
+    return { mean: sum / (width * height * 3), off, detail, width, height, screen: [bitmap.width, bitmap.height] };
+  }, png.toString('base64'));
+  console.log('WebGL2', message, result);
+  assert.deepEqual([result.width, result.height], result.screen, `${message}: the canvas has the screen's pixels`);
+  assert.ok(result.detail > 100, `${message} has detail to average`);
+  assert.ok(result.mean < 0.1 && result.off === 0, `${message} is the average of a frame twice its size`);
+}
+
+// `minScale`: a frame of twice the screen's pixels, averaged down to them.
+async function drawsLarger(browser, base, errors) {
+  const context = await browser.newContext({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1 });
+  await context.route('**/*-webgl.html', async route => {
+    const response = await route.fetch();
+    const body = await response.text();
+    assert.ok(body.includes('webglFallback: true'));
+    await route.fulfill({ response, body: body.replace('webglFallback: true', 'webglFallback: true, minScale: 2') });
+  });
+  const size = page => page.evaluate(() => [window.nanoui.canvas.width, window.nanoui.canvas.height]);
+  {
+    const page = await open(context, base + '/gallery-webgl.html', errors);
+    assert.equal(await renderer(page), 'WebGL2');
+    await averages(page, 'gallery drawn larger');
+    await page.evaluate(() => window.nanoui.exports.gallery_page(6));
+    await averages(page, 'glass drawn larger');
+    await page.close();
+  }
+  const page = await open(context, base + '/counter-webgl.html', errors);
+  await page.setViewportSize({ width: 420, height: 300 });
+  await page.waitForFunction(() => window.nanoui.canvas.width === 420);
+  await page.mouse.click(207, 185);
+  await count(page, 1);
+  await averages(page, 'click drawn larger');
+  // While the context is gone the window changes, and nothing tells its limits.
+  const objects = await page.evaluate(async () => {
+    const { canvas, webgl } = window.nanoui, objects = webgl.size;
+    window.lost = canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+    const taken = new Promise(resolve => canvas.addEventListener('webglcontextlost', resolve, { once: true }));
+    window.lost.loseContext();
+    await taken;
+    return objects;
+  });
+  await page.setViewportSize({ width: 600, height: 400 });
+  await page.waitForFunction(() => window.nanoui.canvas.width === 600);
+  const frames = await page.evaluate(() => { window.lost.restoreContext(); return window.nanoui.exports.nanoui_web_frames(); });
+  await page.waitForFunction(n => window.nanoui.exports.nanoui_web_frames() > n, frames);
+  await averages(page, 'restored context drawn larger');
+  assert.equal(await page.evaluate(() => window.nanoui.webgl.size), objects, 'restoring leaks no objects');
+  // The sizes drawn at: the frame's, then the canvas's where it is averaged.
+  await page.evaluate(() => {
+    const { viewport } = WebGL2RenderingContext.prototype;
+    window.widths = new Set();
+    WebGL2RenderingContext.prototype.viewport = function (x, y, w, h) { window.widths.add(w); return viewport.call(this, x, y, w, h); };
+  });
+  const widths = async expected => {
+    await idle(page);
+    assert.deepEqual(await page.evaluate(() => { const seen = [...window.widths]; window.widths.clear(); return seen; }), expected);
+  };
+  // To a screen with those pixels, whose canvas has them all, and back. A
+  // screenshot would undo it.
+  const session = await context.newCDPSession(page);
+  const moveTo = (deviceScaleFactor, height) => session.send('Emulation.setDeviceMetricsOverride', { width: 600, height, deviceScaleFactor, mobile: false });
+  await moveTo(2, 396);
+  await page.waitForFunction(() => window.nanoui.canvas.width === 1200);
+  await widths([1200]);
+  await moveTo(1, 400);
+  await page.waitForFunction(() => window.nanoui.canvas.width === 600);
+  await widths([1200, 600]);
+  // Where a texture can't be that large, as much larger as fits.
+  await page.evaluate(() => {
+    const { canvas, host } = window.nanoui;
+    canvas.getContext('webgl2').getParameter = () => 900;
+    host.resize(600, 400, 1);
+  });
+  await widths([900, 600]);
+  // Canvas 2D leaves the averaging to the browser, from a larger canvas.
+  await page.evaluate(() => {
+    WebGL2RenderingContext.prototype.getProgramParameter = () => false;
+    console.error = () => {};
+    const lose = window.nanoui.canvas.getContext('webgl2').getExtension('WEBGL_lose_context');
+    window.nanoui.canvas.addEventListener('webglcontextlost', () => setTimeout(() => lose.restoreContext()), { once: true });
+    lose.loseContext();
+  });
+  await page.waitForFunction(() => window.nanoui.host.renderer === 'Canvas 2D');
+  assert.deepEqual(await size(page), [1200, 800]);
+  await page.mouse.click(297, 235);
+  await count(page, 2);
+  await context.close();
+}
+
 export async function checkWebGL(browser, base, errors) {
   const context = await browser.newContext({ viewport: { width: 420, height: 300 }, deviceScaleFactor: 2 });
   {
@@ -251,6 +363,7 @@ export async function checkWebGL(browser, base, errors) {
     assert.deepEqual(await page.evaluate(() => [window.nanoui.canvas.width, window.nanoui.canvas.height]), [1260, 900]);
     await dense.close();
   }
+  await drawsLarger(browser, base, errors);
   {
     const page = await open(context, base + '/counter-webgl.html', errors, () => {});
     await page.waitForFunction(() => window.nanoui.gpu?.stats.frames > 0);

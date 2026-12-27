@@ -55,6 +55,11 @@ pub const Renderer = struct {
     /// the frame's size and nothing kept from the last one. `read` has no
     /// such frame.
     direct: bool = false,
+    /// The target's size, where it isn't the frame's: the frame, drawn
+    /// larger to be smoother, is averaged down to it.
+    output: ?[2]usize = null,
+    /// Averages a frame down to `output`; made for the first.
+    resolve: u32 = 0,
     /// Draw with `quads`: see `batch`.
     batched: bool = false,
     quad: u32,
@@ -169,7 +174,7 @@ pub const Renderer = struct {
 
     pub fn deinit(r: *Renderer) void {
         const g = &gl.api;
-        for ([_]u32{ r.quad, r.pane, r.down, r.blur } ++ r.quick.values) |p| if (p != 0) g.glDeleteProgram(p);
+        for ([_]u32{ r.quad, r.pane, r.down, r.blur, r.resolve } ++ r.quick.values) |p| if (p != 0) g.glDeleteProgram(p);
         if (r.vao != 0) g.glDeleteVertexArrays(1, &r.vao);
         if (r.empty_vao != 0) g.glDeleteVertexArrays(1, &r.empty_vao);
         if (r.quads_vao != 0) g.glDeleteVertexArrays(1, &r.quads_vao);
@@ -214,7 +219,7 @@ pub const Renderer = struct {
         const w: usize = @intFromFloat(@max(1, @round(size.w * scale)));
         const h: usize = @intFromFloat(@max(1, @round(size.h * scale)));
         if (r.batched) r.quads.build(allocator, instances, w, h, scale, clear) catch return;
-        const direct = r.direct and for (instances) |*i| {
+        const direct = r.direct and r.output == null and for (instances) |*i| {
             if (i.kind == gpu.Kind.glass) break false;
         } else true;
         if (direct) {
@@ -238,9 +243,30 @@ pub const Renderer = struct {
         r.group_texture = 0;
         r.drawSpan(instances, size, scale, 0, instances.len, 0, time, false);
         if (direct) return;
+        if (r.output) |to| if (r.average(target, to)) return;
+        const out = r.output orelse .{ w, h };
         g.glBindFramebuffer(gl.READ_FRAMEBUFFER, r.frame.fbo);
         g.glBindFramebuffer(gl.DRAW_FRAMEBUFFER, target);
-        g.glBlitFramebuffer(0, 0, @intCast(w), @intCast(h), 0, 0, @intCast(w), @intCast(h), gl.COLOR_BUFFER_BIT, gl.NEAREST);
+        g.glBlitFramebuffer(0, 0, @intCast(w), @intCast(h), 0, 0, @intCast(out[0]), @intCast(out[1]), gl.COLOR_BUFFER_BIT, if (r.output == null) gl.NEAREST else gl.LINEAR);
+    }
+
+    /// Draws the frame into framebuffer `target`, `to` in size, each pixel
+    /// from the middle of the frame's texels it covers: at half the size,
+    /// their average. A driver that draws on the CPU does this in two thirds
+    /// of a blit's time. False without the program.
+    fn average(r: *Renderer, target: u32, to: [2]usize) bool {
+        const g = &gl.api;
+        if (r.resolve == 0) r.resolve = program(r.es, "PASS_VS", "RESOLVE_FS") catch return false;
+        g.glBindFramebuffer(gl.FRAMEBUFFER, target);
+        g.glViewport(0, 0, @intCast(to[0]), @intCast(to[1]));
+        g.glDisable(gl.BLEND);
+        g.glBindVertexArray(r.empty_vao);
+        g.glUseProgram(r.resolve);
+        g.glUniform2f(g.glGetUniformLocation(r.resolve, "size"), @floatFromInt(to[0]), @floatFromInt(to[1]));
+        bindTexture(r.resolve, "src", 0, r.frame.texture);
+        for ([_]u32{ gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER }) |filter| g.glTexParameteri(gl.TEXTURE_2D, filter, gl.LINEAR);
+        g.glDrawArrays(gl.TRIANGLES, 0, 3);
+        return true;
     }
 
     /// The frame's instances, and its quads where they are `batched`.

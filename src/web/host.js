@@ -41,7 +41,7 @@ export function createHost(canvas, options = {}) {
   let semantics, zigFile;
   let cpu = options.cpu;
   let webgl = false, webglFallback = options.webglFallback && !options.forceCpu;
-  let lastResize;
+  let lastResize, maxSide = 2048;
   let runtime, context, frame = null, timer = null, unbindInput, unbindScheme, unbindContext;
   let stopped = false, lost = false, paused = true, generation = 0, forceRecovery = false;
   let inputEvents = [];
@@ -97,6 +97,20 @@ export function createHost(canvas, options = {}) {
     }
     if (![width, height, scale].every(Number.isFinite) || width < 1 || height < 1 || scale <= 0) return;
     lastResize = [width, height, scale];
+    // Drawn with more pixels than the screen has, edges and text are smoother.
+    // WebGL2 averages them down itself: handed to the browser, every one is
+    // copied to be shown, which takes a CPU longer than drawing them. The other
+    // renderers leave that to the browser.
+    let drawScale = scale >= 1 ? Math.max(scale, options.minScale ?? 0) : scale;
+    if (webgl) {
+      // A lost context tells nothing.
+      maxSide = context.getParameter(context.MAX_TEXTURE_SIZE) || maxSide;
+      drawScale = Math.max(scale, Math.min(drawScale, maxSide * scale / Math.max(width, height)));
+    } else if (drawScale > scale) {
+      width = Math.round(width / scale * drawScale);
+      height = Math.round(height / scale * drawScale);
+      scale = drawScale;
+    }
     // Phones report DPR 3; the CPU raster costs per pixel, so it renders at
     // most at cpuMaxScale and the browser scales the canvas up.
     const cpuMaxScale = options.cpuMaxScale ?? 2;
@@ -114,7 +128,7 @@ export function createHost(canvas, options = {}) {
     }
     if (canvas.width !== width) canvas.width = width;
     if (canvas.height !== height) canvas.height = height;
-    runtime.exports.nanoui_web_resize(width, height, scale);
+    runtime.exports.nanoui_web_resize(width, height, scale, webgl ? drawScale : scale);
   }
   function pointer(kind, x, y, button = 0, mods = 0, clicks = 1) {
     if (stopped || lost) return;

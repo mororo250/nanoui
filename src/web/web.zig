@@ -92,6 +92,8 @@ pub const Surface = struct {
     instances: std.ArrayList(gpu.Instance) = .empty,
     size: ui.Size,
     scale: f32,
+    /// The canvas's size in pixels, where the frame is drawn larger (WebGL2).
+    output: ?[2]usize = null,
     theme: ui.Theme,
     theme_override: ?ui.Theme,
     last_page_theme: ?PageTheme = null,
@@ -236,6 +238,7 @@ pub const Surface = struct {
         if (!webgl_enabled) return false;
         const renderer = if (s.webgl) |*r| r else return false;
         renderer.sync(s.text.atlas.mask(), s.text.atlas.generation, s.text.images.pictures(), s.text.images.generation);
+        renderer.output = s.output;
         renderer.draw(s.instances.items, s.size, s.scale, canvasBackdrop(s.ctx.theme.background), 0, time);
         return true;
     }
