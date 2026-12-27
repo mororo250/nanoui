@@ -121,6 +121,77 @@ test "the OpenGL ES renderer draws what the CPU renderer draws" {
     try quickMatchesWhole(true);
 }
 
+/// Stands in for the driver's texture, to tell what goes up into it.
+const Texture = struct {
+    var texels: std.ArrayList(u8) = .empty;
+    var side: usize = 0;
+    var sent: usize = 0;
+
+    fn bind(_: u32, _: u32) callconv(.c) void {}
+    fn set(_: u32, _: u32, _: i32) callconv(.c) void {}
+    fn store(_: u32, _: i32) callconv(.c) void {}
+    fn names(_: i32, out: [*]u32) callconv(.c) void {
+        out[0] = 1;
+    }
+    fn delete(_: i32, _: [*]const u32) callconv(.c) void {}
+
+    fn image(_: u32, _: i32, _: i32, w: i32, h: i32, _: i32, _: u32, _: u32, data: ?*const anyopaque) callconv(.c) void {
+        side = @intCast(w);
+        texels.resize(testing.allocator, @intCast(w * h)) catch @panic("OOM");
+        part(0, 0, 0, 0, w, h, 0, 0, data.?);
+    }
+
+    fn part(_: u32, _: i32, x: i32, y: i32, w: i32, h: i32, _: u32, _: u32, data: *const anyopaque) callconv(.c) void {
+        const from: [*]const u8 = @ptrCast(data);
+        const wide: usize = @intCast(w);
+        for (0..@intCast(h)) |row| {
+            const to = (@as(usize, @intCast(y)) + row) * side + @as(usize, @intCast(x));
+            @memcpy(texels.items[to..][0..wide], from[row * wide ..][0..wide]);
+        }
+        sent += wide * @as(usize, @intCast(h));
+    }
+};
+
+test "of the glyph atlas only the rows with new glyphs go up" {
+    const before = gl.api;
+    defer gl.api = before;
+    gl.api.glPixelStorei = Texture.store;
+    gl.api.glGenTextures = @ptrCast(&Texture.names);
+    gl.api.glDeleteTextures = @ptrCast(&Texture.delete);
+    gl.api.glBindTexture = Texture.bind;
+    gl.api.glTexParameteri = Texture.set;
+    gl.api.glTexImage2D = @ptrCast(&Texture.image);
+    gl.api.glTexSubImage2D = Texture.part;
+    defer Texture.texels.clearAndFree(testing.allocator);
+
+    var atlas: @import("atlas_tt.zig").Atlas = .init(testing.allocator);
+    defer atlas.deinit();
+    var r: Renderer = .{ .quad = 0, .pane = 0, .down = 0, .blur = 0 };
+    var sides: usize = 0;
+    var small: usize = 0;
+    for (0..700) |n| {
+        const size: f32 = 8 + @as(f32, @floatFromInt(n)) / 16;
+        const was = .{ atlas.size, atlas.resets };
+        // More than one at times, and none.
+        for (0..n % 3) |weight| try testing.expect(atlas.symbol("xmark", size, @intCast(weight)) != null);
+        if (n == 650) atlas.reset();
+        Texture.sent = 0;
+        r.sync(atlas.mask(), atlas.generation, .{}, 0);
+        try testing.expectEqualSlices(u8, atlas.pixels, Texture.texels.items);
+        if (was[0] != atlas.size) sides += 1;
+        if (n == 0 or !std.meta.eql(was, .{ atlas.size, atlas.resets })) continue;
+        // Two shelves at most: the last one may have been filled up.
+        try testing.expect(Texture.sent <= atlas.size * 2 * (2 * 63 + 2));
+        if (n % 3 != 0) small += 1 else try testing.expectEqual(0, Texture.sent);
+        // Another renderer, as after its context is lost, has none of it.
+        if (n % 100 != 0) continue;
+        var fresh: Renderer = .{ .quad = 0, .pane = 0, .down = 0, .blur = 0 };
+        fresh.sync(atlas.mask(), atlas.generation, .{}, 0);
+        try testing.expectEqualSlices(u8, atlas.pixels, Texture.texels.items);
+    }
+    try testing.expect(sides >= 1 and small > 400);
+}
+
 /// Each kind of instance the quick programs draw, over what they are cut by,
 /// drawn by them and by shader.glsl alone: the same pixels.
 fn quickMatchesWhole(es: bool) !void {

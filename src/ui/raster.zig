@@ -23,6 +23,11 @@ pub var time: f32 = 0;
 pub const Mask = struct {
     pixels: []const u8,
     size: u32,
+    /// What a renderer that has an earlier generation lacks: since the same
+    /// `resets`, only rows from the `settled` it had then to `used` changed.
+    resets: u64 = 0,
+    settled: u32 = 0,
+    used: u32 = std.math.maxInt(u32),
     native_pixels: []const u8 = &.{},
     text_params: @import("text_blend.zig").Params = .{},
     /// For glyphs tagged Classic (254, 127): DirectWrite blends GDI Classic

@@ -88,7 +88,7 @@ pub const Atlas = struct {
 
     /// The texels, as the CPU renderer samples them.
     pub fn mask(a: *const Atlas) @import("raster.zig").Mask {
-        return .{ .pixels = a.pixels, .size = a.size, .native_pixels = a.native_pixels, .text_params = a.native.blending, .classic_text_params = a.native.classic_blending orelse a.native.blending, .classic_gray_params = a.native.classic_grayscale_blending orelse a.native.blending };
+        return .{ .pixels = a.pixels, .size = a.size, .resets = a.resets, .settled = a.shelf_y, .used = a.shelf_y + a.shelf_h, .native_pixels = a.native_pixels, .text_params = a.native.blending, .classic_text_params = a.native.classic_blending orelse a.native.blending, .classic_gray_params = a.native.classic_grayscale_blending orelse a.native.blending };
     }
 
     /// For the test against Metal: texels are already in memory.

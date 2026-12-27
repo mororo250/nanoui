@@ -83,6 +83,9 @@ pub const Renderer = struct {
     atlas: u32 = 0,
     atlas_size: u32 = 0,
     atlas_generation: u64 = std.math.maxInt(u64),
+    /// `Mask.resets` and `Mask.settled` as they were then.
+    atlas_resets: u64 = 0,
+    atlas_settled: u32 = 0,
     images: u32 = 0,
     images_generation: u64 = std.math.maxInt(u64),
     frame: Target = .{},
@@ -199,10 +202,15 @@ pub const Renderer = struct {
                 r.atlas = newTexture(gl.R8, s, s, gl.RED, mask.pixels.ptr, gl.LINEAR);
                 r.atlas_size = mask.size;
             } else {
+                const same = mask.resets == r.atlas_resets;
+                const from = if (same) r.atlas_settled else 0;
+                const to = if (same) @min(mask.used, mask.size) else mask.size;
                 g.glBindTexture(gl.TEXTURE_2D, r.atlas);
-                g.glTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, s, s, gl.RED, gl.UNSIGNED_BYTE, mask.pixels.ptr);
+                if (from < to) g.glTexSubImage2D(gl.TEXTURE_2D, 0, 0, @intCast(from), s, @intCast(to - from), gl.RED, gl.UNSIGNED_BYTE, mask.pixels[@as(usize, from) * mask.size ..].ptr);
             }
             r.atlas_generation = mask_generation;
+            r.atlas_resets = mask.resets;
+            r.atlas_settled = mask.settled;
         }
         if (pictures.size > 0 and pictures_generation != r.images_generation) {
             const s: i32 = @intCast(pictures.size);
