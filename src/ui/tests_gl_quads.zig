@@ -59,7 +59,7 @@ test "what overlaps is drawn in the frame's order" {
         const w = 4 + some.float(f32) * 90;
         const h = 4 + some.float(f32) * 90;
         // Its number, to tell whose a quad is.
-        i.* = .{ .rect = .{ x, y, w, h }, .color = .{ @floatFromInt(n), 0, 0, 1 }, .radius = 5 };
+        i.* = .{ .rect = .{ x, y, w, h }, .color = .{ @as(f32, @floatFromInt(n % 256)) / 255, @as(f32, @floatFromInt(n / 256)) / 255, 0, 1 }, .radius = 5 };
         switch (some.uintLessThan(u8, 5)) {
             0 => i.kind = Kind.text,
             1 => {
@@ -78,13 +78,11 @@ test "what overlaps is drawn in the frame's order" {
     for (q.batches.items) |b| for (b.first..b.first + b.count) |n| {
         if (b.program == .full) {
             // Anywhere: it is turned.
-            try drawn.append(gpa, .{ .source = @intFromFloat(q.instances.items[n].color[0]), .at = .{ 0, 0, 800, 600 } });
+            try drawn.append(gpa, .{ .source = @intFromFloat(@round(q.instances.items[n].color[0] * 255 + q.instances.items[n].color[1] * 255 * 256)), .at = .{ 0, 0, 800, 600 } });
             continue;
         }
-        const first = q.vertices.items[q.indices.items[n][0]];
-        const last = q.vertices.items[q.indices.items[n][5]];
-        const right = q.vertices.items[q.indices.items[n][1]];
-        try drawn.append(gpa, .{ .source = @intFromFloat(first.color[0]), .at = .{ first.at[0], first.at[1], @max(last.at[0], right.at[0]), last.at[1] } });
+        const first, const right, _, const last = q.vertices.items[n];
+        try drawn.append(gpa, .{ .source = @as(usize, first.color[1]) * 256 + first.color[0], .at = .{ first.at[0], first.at[1], @max(last.at[0], right.at[0]), last.at[1] } });
     };
     try testing.expect(drawn.items.len >= instances.len);
     var overlaps: usize = 0;
@@ -115,9 +113,9 @@ test "what shows nothing is not drawn" {
     try testing.expectEqual(1, q.batches.items.len);
     try testing.expectEqual(gl_quads.Program.box, q.batches.items[0].program);
     var pixels: f32 = 0;
-    for (q.indices.items) |six| {
-        const a = q.vertices.items[six[0]].at;
-        const b = q.vertices.items[six[5]].at;
+    for (q.vertices.items) |corners| {
+        const a = corners[0].at;
+        const b = corners[3].at;
         pixels += (b[0] - a[0]) * (b[1] - a[1]);
     }
     // Three pixels along each side, and a corner of nine.

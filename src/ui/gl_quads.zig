@@ -14,13 +14,56 @@ const gpu = @import("gpu.zig");
 const Instance = gpu.Instance;
 const Kind = gpu.Kind;
 
-/// A quad's corner, as shader_quick.glsl reads it.
+/// A quad's corner, as shader_quick.glsl reads it. Colors are bytes, as the
+/// frame's own are; what else a program needs stays in floats. So does how
+/// opaque they are, apart: where see-through colors lie on each other the
+/// roundings of bytes would add up.
 pub const Vertex = extern struct {
     at: [2]f32,
-    color: [4]f32,
+    color: [4]u8,
     shape: [4]f32,
-    more: [4]f32,
+    more: [4]u8,
     misc: [3]f32,
+    /// Of `color` and of `more`.
+    opacity: [2]f32,
+};
+
+/// The order quad `n`'s corners are drawn in: the two triangles of a strip.
+/// The same in every frame, for quads lie in the order they are drawn.
+pub fn indices(n: u32) [6]u32 {
+    const v = n * 4;
+    return .{ v, v + 1, v + 2, v + 2, v + 1, v + 3 };
+}
+
+/// A quad as it is found, before its place in the frame is known.
+const Quad = struct {
+    /// Where it is; of a line or triangle, `shape` and `misc` tell.
+    at: Rect,
+    color: [4]u8,
+    /// A glyph's uv, where `Vertex.shape` has the corner's.
+    shape: [4]f32,
+    more: [4]u8 = @splat(0),
+    misc: [3]f32,
+    opacity: [2]f32,
+    batch: u32 = undefined,
+
+    fn corners(one: *const Quad, program: Program, made: *[4]Vertex) void {
+        const a = one.at;
+        var places: [4][2]f32 = .{ .{ a[0], a[1] }, .{ a[2], a[1] }, .{ a[0], a[3] }, .{ a[2], a[3] } };
+        made.* = @splat(.{ .at = undefined, .color = one.color, .shape = one.shape, .more = one.more, .misc = one.misc, .opacity = one.opacity });
+        if (program == .glyph) {
+            const uv = one.shape;
+            for (made, [4][2]f32{ .{ uv[0], uv[1] }, .{ uv[2], uv[1] }, .{ uv[0], uv[3] }, .{ uv[2], uv[3] } }) |*corner, at| corner.shape = .{ at[0], at[1], 0, 0 };
+        } else if (program == .shape) {
+            places = if (one.misc[2] == Kind.segment)
+                // The shader places a line's corners, as shader.glsl does.
+                .{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }
+            else
+                // The triangle itself: its third corner twice.
+                .{ one.shape[0..2].*, one.shape[2..4].*, one.misc[0..2].*, one.misc[0..2].* };
+        }
+        for (made, places) |*corner, at| corner.at = at;
+    }
 };
 
 pub const Program = enum { flat, box, rounded, shadow, glyph, shape, full };
@@ -51,14 +94,12 @@ const flat_pixels = 1024;
 const tile = 8;
 
 pub const Quads = struct {
-    /// Four a quad.
-    vertices: std.ArrayList(Vertex) = .empty,
-    /// Six a quad, batch by batch: the two triangles of a strip.
-    indices: std.ArrayList([6]u32) = .empty,
+    found: std.ArrayList(Quad) = .empty,
+    /// The corners of what was `found`, batch by batch (`indices`).
+    vertices: std.ArrayList([4]Vertex) = .empty,
     /// The instances `full` draws, batch by batch.
     instances: std.ArrayList(Instance) = .empty,
-    /// The batch of each quad, and of each instance of `full` with where it is.
-    quad_batches: std.ArrayList(u32) = .empty,
+    /// The batch of each instance of `full`, and where it is.
     whole: std.ArrayList([2]u32) = .empty,
     batches: std.ArrayList(Batch) = .empty,
     /// What the frame is cleared to: its own color, or that of the boxes
@@ -77,9 +118,8 @@ pub const Quads = struct {
     top: Top = .{},
 
     pub fn deinit(q: *Quads, gpa: std.mem.Allocator) void {
+        q.found.deinit(gpa);
         q.vertices.deinit(gpa);
-        q.indices.deinit(gpa);
-        q.quad_batches.deinit(gpa);
         q.whole.deinit(gpa);
         q.top.tiles.deinit(gpa);
         q.instances.deinit(gpa);
@@ -87,8 +127,7 @@ pub const Quads = struct {
     }
 
     pub fn build(q: *Quads, gpa: std.mem.Allocator, instances: []const Instance, w: usize, h: usize, scale: f32, clear: types.Color) !void {
-        q.vertices.clearRetainingCapacity();
-        q.quad_batches.clearRetainingCapacity();
+        q.found.clearRetainingCapacity();
         q.whole.clearRetainingCapacity();
         q.batches.clearRetainingCapacity();
         q.scale = scale;
@@ -120,10 +159,10 @@ pub const Quads = struct {
             // Counted again below, as each finds its place.
             b.count = 0;
         }
-        try q.indices.resize(gpa, quads);
-        for (q.quad_batches.items, 0..) |of, n| {
-            const v: u32 = @intCast(n * 4);
-            q.indices.items[q.batches.items[of].next()] = .{ v, v + 1, v + 2, v + 2, v + 1, v + 3 };
+        try q.vertices.resize(gpa, quads);
+        for (q.found.items) |*one| {
+            const b = &q.batches.items[one.batch];
+            one.corners(b.program, &q.vertices.items[b.next()]);
         }
         try q.instances.resize(gpa, whole);
         for (q.whole.items) |one| q.instances.items[q.batches.items[one[0]].next()] = instances[one[1]];
@@ -219,7 +258,7 @@ pub const Quads = struct {
             if (area(at) * s * s < flat_pixels and !q.joins(.flat, at)) {
                 try q.box(gpa, i, at);
             } else {
-                try q.part(gpa, .flat, at, .{ .at = undefined, .color = i.color, .shape = i.rect, .more = i.border_color, .misc = .{ i.radius, i.border_width, Kind.quad } });
+                try q.part(gpa, .flat, .{ .at = at, .color = bytes(i.color), .shape = i.rect, .more = bytes(i.border_color), .misc = .{ i.radius, i.border_width, Kind.quad }, .opacity = .{ i.color[3], i.border_color[3] } });
             }
         };
         try q.box(gpa, i, meet(cut, .{ bounds[0], bounds[1], bounds[2], y[0] }));
@@ -248,61 +287,52 @@ pub const Quads = struct {
 
     /// The part `at` of the box `i`.
     fn box(q: *Quads, gpa: std.mem.Allocator, i: *const Instance, at: Rect) !void {
-        const v: Vertex = .{ .at = undefined, .color = i.color, .shape = i.rect, .more = i.border_color, .misc = .{ i.radius, i.border_width, Kind.quad } };
-        try q.part(gpa, .box, at, v);
+        try q.part(gpa, .box, .{ .at = at, .color = bytes(i.color), .shape = i.rect, .more = bytes(i.border_color), .misc = .{ i.radius, i.border_width, Kind.quad }, .opacity = .{ i.color[3], i.border_color[3] } });
     }
 
-    /// `at`, less what the corners of a clip cut: that is `rounded`, of the box `v`.
-    fn part(q: *Quads, gpa: std.mem.Allocator, program: Program, at: Rect, v: Vertex) !void {
+    /// `one`, of a box, less what the corners of a clip cut: that is `rounded`.
+    fn part(q: *Quads, gpa: std.mem.Allocator, program: Program, one: Quad) !void {
+        const at = one.at;
         if (empty(at)) return;
-        const rounding = q.rounding orelse return q.corners(gpa, program, at, v);
+        const rounding = q.rounding orelse return q.quad(gpa, program, one, at);
         const free = rounding.free;
-        if (!cornered(at, free)) return q.corners(gpa, program, at, v);
+        if (!cornered(at, free)) return q.quad(gpa, program, one, at);
         const x = [4]f32{ at[0], std.math.clamp(free[0], at[0], at[2]), std.math.clamp(free[2], at[0], at[2]), at[2] };
         const y = [4]f32{ at[1], std.math.clamp(free[1], at[1], at[3]), std.math.clamp(free[3], at[1], at[3]), at[3] };
         for (0..3) |row| for (0..3) |column| {
-            const piece: Rect = .{ x[column], y[row], x[column + 1], y[row + 1] };
-            if (empty(piece)) continue;
-            try q.corners(gpa, if (row != 1 and column != 1) .rounded else program, piece, v);
+            var piece = one;
+            piece.at = .{ x[column], y[row], x[column + 1], y[row + 1] };
+            if (empty(piece.at)) continue;
+            try q.quad(gpa, if (row != 1 and column != 1) .rounded else program, piece, piece.at);
         };
     }
 
     fn shadow(q: *Quads, gpa: std.mem.Allocator, i: *const Instance) !void {
-        try q.corners(gpa, .shadow, drawn(i), .{ .at = undefined, .color = i.color, .shape = i.rect, .more = @splat(0), .misc = .{ i.radius, i.border_width, Kind.shadow } });
+        const at = drawn(i);
+        try q.quad(gpa, .shadow, .{ .at = at, .color = bytes(i.color), .shape = i.rect, .misc = .{ i.radius, i.border_width, Kind.shadow }, .opacity = .{ i.color[3], 0 } }, at);
     }
 
     fn glyph(q: *Quads, gpa: std.mem.Allocator, i: *const Instance, at: Rect) !void {
-        const v: Vertex = .{ .at = undefined, .color = i.color, .shape = undefined, .more = @splat(0), .misc = .{ 0, 0, Kind.text } };
-        try q.corners(gpa, .glyph, at, v);
-        const made = q.vertices.items[q.vertices.items.len - 4 ..];
-        for (made, [4][2]usize{ .{ 0, 1 }, .{ 2, 1 }, .{ 0, 3 }, .{ 2, 3 } }) |*corner, uv| corner.shape = .{ i.uv[uv[0]], i.uv[uv[1]], 0, 0 };
+        try q.quad(gpa, .glyph, .{ .at = at, .color = bytes(i.color), .shape = i.uv, .misc = .{ 0, 0, Kind.text }, .opacity = .{ i.color[3], 0 } }, at);
     }
 
-    /// The shader places a line's corners, as shader.glsl does: `at` says which.
     fn line(q: *Quads, gpa: std.mem.Allocator, i: *const Instance) !void {
-        const v: Vertex = .{ .at = undefined, .color = i.color, .shape = i.uv, .more = @splat(0), .misc = .{ 0, i.border_width, Kind.segment } };
-        try q.quad(gpa, .shape, .{ .{ 0, 0 }, .{ 1, 0 }, .{ 0, 1 }, .{ 1, 1 } }, v, drawn(i));
+        try q.quad(gpa, .shape, .{ .at = undefined, .color = bytes(i.color), .shape = i.uv, .misc = .{ 0, i.border_width, Kind.segment }, .opacity = .{ i.color[3], 0 } }, drawn(i));
     }
 
-    /// The triangle itself: its third corner twice.
+    /// Its third point is no color: it takes the place of a radius and border
+    /// it has not. Which edges are smooth is a small whole number.
     fn triangle(q: *Quads, gpa: std.mem.Allocator, i: *const Instance) !void {
-        const v: Vertex = .{ .at = undefined, .color = i.color, .shape = i.uv, .more = i.border_color, .misc = .{ 0, 0, Kind.triangle } };
-        const third = i.border_color[0..2].*;
-        try q.quad(gpa, .shape, .{ i.uv[0..2].*, i.uv[2..4].*, third, third }, v, drawn(i));
+        const p = i.border_color;
+        const smooth: u8 = @intFromFloat(std.math.clamp(p[2], 0, 7));
+        try q.quad(gpa, .shape, .{ .at = undefined, .color = bytes(i.color), .shape = i.uv, .more = .{ smooth, 0, 0, 0 }, .misc = .{ p[0], p[1], Kind.triangle }, .opacity = .{ i.color[3], 0 } }, drawn(i));
     }
 
-    fn corners(q: *Quads, gpa: std.mem.Allocator, program: Program, at: Rect, v: Vertex) !void {
-        try q.quad(gpa, program, .{ .{ at[0], at[1] }, .{ at[2], at[1] }, .{ at[0], at[3] }, .{ at[2], at[3] } }, v, at);
-    }
-
-    /// A quad whose corners are `v` at `places`, which draws within `at`.
-    fn quad(q: *Quads, gpa: std.mem.Allocator, program: Program, places: [4][2]f32, v: Vertex, at: Rect) !void {
-        const made = try q.vertices.addManyAsArray(gpa, 4);
-        for (made, places) |*corner, p| {
-            corner.* = v;
-            corner.at = p;
-        }
-        try q.quad_batches.append(gpa, try q.batch(gpa, program, at));
+    /// `one` of `program`, which draws within `at`.
+    fn quad(q: *Quads, gpa: std.mem.Allocator, program: Program, one: Quad, at: Rect) !void {
+        const made = try q.found.addOne(gpa);
+        made.* = one;
+        made.batch = try q.batch(gpa, program, at);
     }
 
     /// The batch for one more of `program`, drawn within `at`: the first that
@@ -389,6 +419,20 @@ const Top = struct {
     }
 };
 
+/// Of a `standard` color, which needs no clamping: that took as long again.
+fn bytes(color: [4]f32) [4]u8 {
+    var of: [4]u8 = undefined;
+    for (&of, color) |*b, v| b.* = @intFromFloat(v * 255 + 0.5);
+    return of;
+}
+
+/// Whether bytes can tell the color: no brighter than white, as some are for
+/// a display with more range.
+fn standard(color: [4]f32) bool {
+    for (color) |v| if (!(v >= -0.001 and v <= 1.001)) return false;
+    return true;
+}
+
 /// x0, y0, x1, y1, in points.
 const Rect = [4]f32;
 
@@ -424,8 +468,8 @@ fn bordered(i: *const Instance) bool {
 /// Whether shader_quick.glsl can draw `i`: a box, shadow, glyph, line or triangle
 /// where it is, without dashes, gradients, fades, motion or transforms.
 fn plain(i: *const Instance) bool {
-    if (!still(i)) return false;
-    if (i.kind == Kind.quad) return i.uv[0] <= 0.5 and i.uv[1] <= 0.5;
+    if (!still(i) or !standard(i.color)) return false;
+    if (i.kind == Kind.quad) return standard(i.border_color) and i.uv[0] <= 0.5 and i.uv[1] <= 0.5;
     if (i.kind == Kind.text) return i.border_width <= 0;
     if (i.kind == Kind.segment) return i.border_color[0] <= 0 or i.border_color[1] <= 0;
     return i.kind == Kind.triangle or i.kind == Kind.shadow;

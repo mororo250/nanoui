@@ -118,6 +118,7 @@ pub const UNSIGNED_INT = 0x1405;
 pub const ARRAY_BUFFER = 0x8892;
 pub const ELEMENT_ARRAY_BUFFER = 0x8893;
 pub const STREAM_DRAW = 0x88E0;
+pub const STATIC_DRAW = 0x88E4;
 pub const TEXTURE_2D = 0x0DE1;
 pub const TEXTURE0 = 0x84C0;
 pub const R8 = 0x8229;

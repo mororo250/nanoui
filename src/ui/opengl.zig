@@ -73,10 +73,12 @@ pub const Renderer = struct {
     /// For passes, which read no instances.
     empty_vao: u32 = 0,
     vbo: u32 = 0,
-    /// The quads of `quick`: their corners, and the order they are drawn in.
+    /// The quads of `quick`: their corners, and the order they are drawn in,
+    /// which is made once for `indexed` quads and again only for more.
     quads_vao: u32 = 0,
     quads_vbo: u32 = 0,
     indices: u32 = 0,
+    indexed: usize = 0,
     quads: gl_quads.Quads = .{},
     /// Whether the program has this frame's uniforms and atlas.
     set: std.EnumSet(gl_quads.Program) = .empty,
@@ -156,9 +158,14 @@ pub const Renderer = struct {
         g.glBindBuffer(gl.ARRAY_BUFFER, r.quads_vbo);
         g.glBindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.indices);
         inline for (@typeInfo(gl_quads.Vertex).@"struct".field_names, 0..) |name, k| {
-            const floats = @typeInfo(@FieldType(gl_quads.Vertex, name)).array.len;
+            const of = @typeInfo(@FieldType(gl_quads.Vertex, name)).array;
+            const kind: u32 = switch (of.child) {
+                f32 => gl.FLOAT,
+                u8 => gl.UNSIGNED_BYTE,
+                else => comptime unreachable,
+            };
             g.glEnableVertexAttribArray(k);
-            g.glVertexAttribPointer(k, floats, gl.FLOAT, 0, @sizeOf(gl_quads.Vertex), @offsetOf(gl_quads.Vertex, name));
+            g.glVertexAttribPointer(k, of.len, kind, @intFromBool(kind != gl.FLOAT), @sizeOf(gl_quads.Vertex), @offsetOf(gl_quads.Vertex, name));
         }
         r.batched = true;
     }
@@ -290,9 +297,20 @@ pub const Renderer = struct {
         if (vertices.len == 0) return;
         g.glBindVertexArray(r.quads_vao);
         g.glBindBuffer(gl.ARRAY_BUFFER, r.quads_vbo);
-        g.glBufferData(gl.ARRAY_BUFFER, @intCast(vertices.len * @sizeOf(gl_quads.Vertex)), vertices.ptr, gl.STREAM_DRAW);
-        const indices = r.quads.indices.items;
-        g.glBufferData(gl.ELEMENT_ARRAY_BUFFER, @intCast(indices.len * @sizeOf([6]u32)), indices.ptr, gl.STREAM_DRAW);
+        g.glBufferData(gl.ARRAY_BUFFER, @intCast(vertices.len * @sizeOf([4]gl_quads.Vertex)), vertices.ptr, gl.STREAM_DRAW);
+        r.index(vertices.len) catch {};
+    }
+
+    /// Makes the order of `count` quads and some more, unless it is there.
+    /// Their vertex array is bound.
+    fn index(r: *Renderer, count: usize) !void {
+        if (count <= r.indexed) return;
+        const room = try std.math.ceilPowerOfTwo(usize, @max(count, 4096));
+        const all = try allocator.alloc([6]u32, room);
+        defer allocator.free(all);
+        for (all, 0..) |*six, n| six.* = gl_quads.indices(@intCast(n));
+        gl.api.glBufferData(gl.ELEMENT_ARRAY_BUFFER, @intCast(room * @sizeOf([6]u32)), all.ptr, gl.STATIC_DRAW);
+        r.indexed = room;
     }
 
     fn drawSpan(r: *Renderer, instances: []const gpu.Instance, size: types.Size, scale: f32, begin: usize, last: usize, depth: usize, time: f64, skip_glass: bool) void {
@@ -382,6 +400,8 @@ pub const Renderer = struct {
 
     fn drawQuads(r: *Renderer, size: types.Size, scale: f32, b: gl_quads.Batch) void {
         const g = &gl.api;
+        // No memory for their order.
+        if (b.first + b.count > r.indexed) return;
         const prog = r.quick.get(b.program);
         g.glUseProgram(prog);
         if (!r.set.contains(b.program)) {

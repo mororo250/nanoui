@@ -8,7 +8,8 @@
 
 #if defined(FLAT_VS) || defined(QUICK_VS)
 layout(location = 0) in vec2 a_at;     // the corner, in points (of a line: 0 or 1 along and across it)
-layout(location = 1) in vec4 a_color;  // straight alpha
+layout(location = 1) in vec4 a_color;  // straight alpha, which a_opacity has exactly
+layout(location = 5) in vec2 a_opacity; // of a_color, and of a box's border
 uniform vec2 viewport;
 flat out vec4 i_color;
 #endif
@@ -16,7 +17,7 @@ flat out vec4 i_color;
 #if defined(FLAT_VS)
 void main() {
     gl_Position = vec4(a_at / viewport * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-    i_color = a_color;
+    i_color = vec4(a_color.rgb, a_opacity.x);
 }
 #endif
 
@@ -31,8 +32,8 @@ void main() {
 
 #if defined(QUICK_VS)
 layout(location = 2) in vec4 a_shape;  // a box's or shadow's rect; a line's or triangle's first two points; a glyph's uv at the corner
-layout(location = 3) in vec4 a_more;   // a box's border color; a triangle's third point and smooth edges
-layout(location = 4) in vec3 a_misc;   // radius, border width (a shadow's blur), kind
+layout(location = 3) in vec4 a_more;   // a box's border color; a triangle's smooth edges, of 255
+layout(location = 4) in vec3 a_misc;   // radius, border width (a shadow's blur), kind; a triangle's third point, kind
 out vec2 v_local;
 out vec2 v_world;
 out vec2 v_uv;
@@ -55,9 +56,9 @@ void main() {
     v_local = p - a_shape.xy;
     v_world = p;
     v_uv = a_shape.xy;
-    i_color = a_color;
+    i_color = vec4(a_color.rgb, a_opacity.x);
     i_shape = a_shape;
-    i_more = a_more;
+    i_more = vec4(a_more.rgb, a_opacity.y);
     i_misc = a_misc;
 }
 #endif
@@ -87,7 +88,7 @@ float line_cover() {
 }
 
 float edge_cover(vec2 p, vec2 q, float side, uint edge) {
-    if ((uint(i_more.z) & edge) == 0u) return 1.0;
+    if ((uint(i_more.x * 255.0 + 0.5) & edge) == 0u) return 1.0;
     vec2 e = q - p;
     float len = max(length(e), 0.0001);
     float d = side * (e.x * (v_world.y - p.y) - e.y * (v_world.x - p.x)) / len;
@@ -96,7 +97,7 @@ float edge_cover(vec2 p, vec2 q, float side, uint edge) {
 }
 
 float triangle_cover() {
-    vec2 a = i_shape.xy, b = i_shape.zw, c = i_more.xy;
+    vec2 a = i_shape.xy, b = i_shape.zw, c = i_misc.xy;
     float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     float side = area < 0.0 ? -1.0 : 1.0;
     return edge_cover(a, b, side, 1u) * edge_cover(b, c, side, 2u) * edge_cover(c, a, side, 4u);

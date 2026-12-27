@@ -110,6 +110,8 @@ test "the OpenGL renderer draws what the CPU renderer draws" {
     if (!gl.load()) return error.SkipZigTest;
     try scenes(false);
     try quickMatchesWhole(false);
+    try colorsMatchWhole(false);
+    try ordersOnce(false);
     try directMatchesCopied();
 }
 
@@ -119,6 +121,8 @@ test "the OpenGL ES renderer draws what the CPU renderer draws" {
     if (!gl.loadEs()) return error.SkipZigTest;
     try scenes(true);
     try quickMatchesWhole(true);
+    try colorsMatchWhole(true);
+    try ordersOnce(true);
 }
 
 /// Stands in for the driver's texture, to tell what goes up into it.
@@ -211,6 +215,13 @@ fn quickMatchesWhole(es: bool) !void {
         instances.clearRetainingCapacity();
         try instances.append(gpa, .{ .rect = .{ 0, 0, 320, 240 }, .color = .{ 0.1, 0.2, 0.3, 1 } });
         for (0..300) |_| try instances.append(gpa, anInstance(some, only));
+        // Colors a byte can tell, or 300 roundings on top of each other show.
+        for (instances.items) |*i| {
+            for (&i.color) |*v| v.* = @round(v.* * 255) / 255;
+            if (i.kind != gpu.Kind.triangle) for (&i.border_color) |*v| {
+                v.* = @round(v.* * 255) / 255;
+            };
+        }
         var shots: [2]gpu.Pixels = undefined;
         for (&shots, [_]bool{ false, true }) |*shot, batched| {
             r.batched = batched;
@@ -230,8 +241,73 @@ fn quickMatchesWhole(es: bool) !void {
         if (off > allowed or worst > 1) std.debug.print("OpenGL{s}, kind {d} at {d}: {d} of {d} channels off, at worst {d}\n", .{ if (es) " ES" else "", only, scale, off, shots[0].bytes.len, worst });
         try testing.expect(off <= allowed and worst <= 1);
         // And they were drawn with the quick programs.
-        try testing.expect(r.quads.vertices.items.len > 4 * 60);
+        try testing.expect(r.quads.vertices.items.len > 60);
     };
+}
+
+/// Any color, drawn once: its bytes are at most a level from what its floats
+/// give. And one brighter than white is kept, for shader.glsl.
+fn colorsMatchWhole(es: bool) !void {
+    var random: std.Random.DefaultPrng = .init(5);
+    const some = random.random();
+    var r = if (es) try Renderer.initEs() else try Renderer.init();
+    defer r.deinit();
+    try r.batch();
+    var instances: [600]gpu.Instance = undefined;
+    for (&instances, 0..) |*i, n| {
+        const x: f32 = @floatFromInt(n % 30 * 10);
+        const y: f32 = @floatFromInt(n / 30 * 10);
+        const kinds = [_]f32{ gpu.Kind.quad, gpu.Kind.triangle, gpu.Kind.segment };
+        i.* = .{ .rect = .{ x, y, 9, 9 }, .color = undefined, .uv = .{ x + 1, y + 1, x + 8, y + 1 }, .border_width = 2, .kind = kinds[some.uintLessThan(usize, 3)] };
+        for (&i.color) |*v| v.* = some.float(f32);
+        if (n % 50 == 0) i.color = .{ 1.6, 0.8, 0.2, 0.5 };
+        // As sums of floats come out.
+        if (n % 50 == 1) i.color = .{ 1.0001, -0.0001, 1.0001, 1.0001 };
+        if (i.kind == gpu.Kind.quad) i.uv = @splat(0);
+        i.border_color = if (i.kind == gpu.Kind.triangle) .{ x + 8, y + 8.3, 7, 0 } else if (i.kind == gpu.Kind.quad) .{ some.float(f32), some.float(f32), 0.1, some.float(f32) } else @splat(0);
+    }
+    var shots: [2]gpu.Pixels = undefined;
+    for (&shots, [_]bool{ false, true }) |*shot, batched| {
+        r.batched = batched;
+        r.draw(&instances, .{ .w = 300, .h = 200 }, 1, .{ .r = 0.3, .g = 0.6, .b = 0.9, .a = 1 }, 0, 0);
+        shot.* = try r.read(testing.allocator);
+    }
+    defer for (shots) |shot| shot.deinit(testing.allocator);
+    for (shots[0].bytes, shots[1].bytes) |a, b| try testing.expect(@max(a, b) - @min(a, b) <= 1);
+    try testing.expect(r.quads.vertices.items.len >= 580);
+}
+
+/// The buffers hold nothing of an earlier frame, whose quads were more or
+/// fewer, and their order is sent only for more than before.
+fn ordersOnce(es: bool) !void {
+    const Sent = struct {
+        var before: @TypeOf(gl.api.glBufferData) = undefined;
+        var orders: usize = 0;
+        fn data(target: u32, size: isize, from: ?*const anyopaque, usage: u32) callconv(.c) void {
+            if (target == gl.ELEMENT_ARRAY_BUFFER) orders += 1;
+            before(target, size, from, usage);
+        }
+    };
+    Sent.before = gl.api.glBufferData;
+    Sent.orders = 0;
+    gl.api.glBufferData = Sent.data;
+    defer gl.api.glBufferData = Sent.before;
+    var r = if (es) try Renderer.initEs() else try Renderer.init();
+    defer r.deinit();
+    try r.batch();
+    const boxes = try testing.allocator.alloc(gpu.Instance, 20000);
+    defer testing.allocator.free(boxes);
+    for (boxes, 0..) |*box, n| box.* = .{ .rect = .{ @floatFromInt(n % 200), @floatFromInt(n / 200), 1, 1 }, .color = .{ @as(f32, @floatFromInt(n % 251)) / 255, @as(f32, @floatFromInt(n % 241)) / 255, 0, 1 } };
+    for ([_]usize{ 10, 4000, 300, 20000, 20000, 7 }, [_]usize{ 1, 1, 1, 2, 2, 2 }) |count, orders| {
+        r.draw(boxes[0..count], .{ .w = 200, .h = 100 }, 1, .white, 0, 0);
+        try testing.expectEqual(orders, Sent.orders);
+        const shot = try r.read(testing.allocator);
+        defer shot.deinit(testing.allocator);
+        for (0..200 * 100) |n| {
+            const want: [4]u8 = if (n < count) .{ 0, @intCast(n % 241), @intCast(n % 251), 255 } else @splat(255);
+            try testing.expectEqual(want, shot.bytes[n * 4 ..][0..4].*);
+        }
+    }
 }
 
 /// A box, glyph, line or triangle (`only` one kind, or any): of any size, on
