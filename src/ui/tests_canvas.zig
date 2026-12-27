@@ -156,3 +156,36 @@ test "a pinch comes to the view once, as a zoom and a pan about its middle" {
     t.frame();
     try testing.expectApproxEqAbs(@as(f32, 3), p.zoom, 1e-5);
 }
+
+const Moving = struct {
+    first: usize = 0,
+    canvases: [4]?*ui.Canvas = @splat(null),
+
+    fn view(m: *Moving, c: *ui.Context) void {
+        const root = ui.div(c).column().sizeFull();
+        defer root.end();
+        // The first of them come and go, as nodes at the edge of a graph do.
+        for (m.first..4) |i| {
+            ui.keyInt(c, i);
+            const cv = ui.canvas(c, .{ .width = .{ .px = 100 }, .height = .{ .px = 20 } });
+            for (0..100 + 50 * i) |_| cv.rect(.{ .w = 5, .h = 5 }, red, 0);
+            m.canvases[i] = cv;
+        }
+    }
+};
+
+test "a canvas has room from the start for what it drew the last frame" {
+    var m: Moving = .{};
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&m, Moving.view), .{ .width = 200, .height = 200 });
+    defer t.deinit();
+    for ([_]usize{ 0, 1, 1, 0, 0 }, 0..) |first, frame| {
+        m.first = first;
+        t.frame();
+        // The first canvas is new again in the fourth frame.
+        for (m.canvases[if (frame == 3) 1 else first..], if (frame == 3) 1 else first..) |cv, i| {
+            try testing.expectEqual(100 + 50 * i, cv.?.shapes.items.len);
+            try testing.expectEqual(100 + 50 * i, cv.?.shapes.capacity);
+        }
+    }
+}

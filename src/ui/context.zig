@@ -121,7 +121,7 @@ pub const WorkCounts = struct {
     paints: u64 = 0,
     /// Hit indexes replaced by the boxes a paint found (`commitHits`).
     hit_rebuilds: u64 = 0,
-    /// Scenes copied for a later scroll to shift (`retain.store`).
+    /// Scenes kept for a later scroll to shift (`retain.store`).
     scenes_stored: u64 = 0,
     /// Frames that shifted the last scene instead of drawing a new one.
     retained: u64 = 0,
@@ -135,6 +135,8 @@ pub const Context = struct {
     arena: std.heap.ArenaAllocator,
     /// How much of `arena` recent frames used.
     frame_memory: @import("frame_memory.zig").FrameMemory = .{},
+    /// How many shapes each canvas of the last frame drew.
+    canvas_shapes: std.AutoHashMapUnmanaged(u64, u32) = .empty,
     text: *text.TextSystem,
     theme: Theme = .light,
     theme_chosen: ?Theme = null, // the view's own choice; null: the system's
@@ -395,6 +397,7 @@ pub const Context = struct {
         c.helps.deinit(c.gpa);
         c.drop_targets.deinit(c.gpa);
         c.truncates.deinit(c.gpa);
+        c.canvas_shapes.deinit(c.gpa);
         c.retain.deinit(c.gpa);
     }
 

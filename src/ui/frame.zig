@@ -119,6 +119,7 @@ pub fn run(c: *Context, view: View, ts: *text.TextSystem, instances: *std.ArrayL
     c.work.layouts += 1;
     std.mem.swap(@TypeOf(c.rects), &c.prev_rects, &c.rects);
     c.rects.clearRetainingCapacity();
+    c.canvas_shapes.clearRetainingCapacity();
     const has_cap = blk: {
         c.rects.ensureTotalCapacity(c.gpa, @intCast(c.nodes.items.len)) catch break :blk false;
         break :blk true;
@@ -128,6 +129,7 @@ pub fn run(c: *Context, view: View, ts: *text.TextSystem, instances: *std.ArrayL
             const previous = c.prev_rects.get(n.id);
             if (previous == null or previous.?.w != n.rect.w or previous.?.h != n.rect.h) c.animating = true;
         }
+        if (n.content == .canvas) c.canvas_shapes.put(c.gpa, n.id, @intCast(n.content.canvas.shapes.items.len)) catch {};
         if (has_cap) c.rects.putAssumeCapacity(n.id, n.rect) else c.rects.put(c.gpa, n.id, n.rect) catch {};
     }
     for (c.stage_nodes[0..c.stage_count], 0..) |nidx, si| {

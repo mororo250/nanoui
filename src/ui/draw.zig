@@ -114,6 +114,8 @@ pub fn canvas(c: *Context, style: types.Style) *Canvas {
     const cv = c.alloc().create(Canvas) catch @panic("nanoui: out of memory");
     const id = c.peekId(null);
     cv.* = .{ .c = c };
+    // A list that grows leaves its smaller copies in the frame's arena.
+    if (c.canvas_shapes.get(id)) |n| cv.shapes.ensureTotalCapacityPrecise(c.alloc(), n) catch {};
     if (c.rects.get(id)) |r| {
         cv.size = .{ .w = r.w, .h = r.h };
     } else if (style.width == .px and style.height == .px) {
