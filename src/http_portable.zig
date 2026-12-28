@@ -4,6 +4,7 @@
 //! raced against its timeout, its answer then taken to the main thread.
 //! `data:` URLs are answered without the network.
 const std = @import("std");
+const secret = @import("ui/secret.zig");
 const builtin = @import("builtin");
 const Io = std.Io;
 const http = @import("http.zig");
@@ -99,7 +100,8 @@ const Job = struct {
         gpa.free(j.values);
         gpa.free(j.url);
         gpa.free(j.method);
-        gpa.free(j.body);
+        // It may carry a secret.
+        secret.allocator(&gpa).free(j.body);
         gpa.destroy(j);
     }
 };
@@ -123,7 +125,7 @@ fn initJob(gpa: std.mem.Allocator, req: http.Request, answer: *http.Answer, ctx:
     job.method = try gpa.dupe(u8, req.method);
     errdefer gpa.free(job.method);
     job.body = try gpa.dupe(u8, req.body);
-    errdefer gpa.free(job.body);
+    errdefer secret.allocator(&gpa).free(job.body);
     job.names = try gpa.alloc([]u8, req.headers.len);
     job.values = try gpa.alloc([]u8, req.headers.len);
     var copied: usize = 0;
@@ -543,4 +545,104 @@ test "plain HTTP follows redirects and keeps the last answer's headers" {
     sendSync(gpa, .{ .url = sync_url, .headers = &.{.{ .name = "Authorization", .value = "secret" }} }, &e);
     try std.testing.expectEqual(@as(u16, 200), e.status);
     try std.testing.expectEqualStrings("GET auth", e.body);
+}
+
+/// Looks at the block a request's body was copied to as it is freed.
+const BodyWatch = struct {
+    const len = 4099; // Nothing else asks for this many bytes.
+    block: std.atomic.Value(usize) = .init(0),
+    zeroed: std.atomic.Value(u32) = .init(0),
+    dirty: std.atomic.Value(u32) = .init(0),
+    /// Allocations still to grant after the body's.
+    left: usize = std.math.maxInt(usize),
+
+    fn allocator(w: *BodyWatch) std.mem.Allocator {
+        return .{ .ptr = w, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
+    }
+
+    fn alloc(ctx: *anyopaque, n: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
+        const w: *BodyWatch = @ptrCast(@alignCast(ctx));
+        if (w.block.load(.acquire) != 0 and w.left != std.math.maxInt(usize)) {
+            if (w.left == 0) return null;
+            w.left -= 1;
+        }
+        const got = std.testing.allocator.rawAlloc(n, alignment, ra) orelse return null;
+        if (n == len) w.block.store(@intFromPtr(got), .release);
+        return got;
+    }
+
+    fn resize(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, n: usize, ra: usize) bool {
+        return std.testing.allocator.rawResize(memory, alignment, n, ra);
+    }
+
+    fn remap(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
+        return std.testing.allocator.rawRemap(memory, alignment, n, ra);
+    }
+
+    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
+        const w: *BodyWatch = @ptrCast(@alignCast(ctx));
+        if (@intFromPtr(memory.ptr) == w.block.load(.acquire) and memory.len == len) {
+            w.block.store(0, .release);
+            _ = (if (std.mem.allEqual(u8, memory, 0)) &w.zeroed else &w.dirty).fetchAdd(1, .acq_rel);
+        }
+        std.testing.allocator.rawFree(memory, alignment, ra);
+    }
+
+    fn expectZeroed(w: *const BodyWatch) !void {
+        try std.testing.expectEqual(1, w.zeroed.load(.acquire));
+        try std.testing.expectEqual(0, w.dirty.load(.acquire));
+    }
+};
+
+/// Sends a secret body to `port` and returns what came of it.
+fn sendSecret(w: *BodyWatch, port: u16, expected: u16) !void {
+    const gpa = w.allocator();
+    var url_buf: [64]u8 = undefined;
+    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/end", .{port});
+    var body: [BodyWatch.len]u8 = @splat('s');
+    var answer: http.Answer = .{};
+    defer {
+        gpa.free(answer.body);
+        answer.freeHead(gpa);
+        if (answer.err_owned) gpa.free(answer.err);
+    }
+    sendSync(gpa, .{ .url = url, .method = "POST", .body = &body, .headers = &.{.{ .name = "X-A", .value = "b" }}, .timeout = 1 }, &answer);
+    try std.testing.expectEqual(expected, answer.status);
+}
+
+test "the copy of a request's body is zeroed before it is freed" {
+    const gpa = std.testing.allocator;
+    var threaded: Io.Threaded = .init(gpa, .{});
+    defer threaded.deinit();
+    const io = threaded.io();
+    const any = try Io.net.IpAddress.parse("127.0.0.1", 0);
+
+    // Answered.
+    var ts: TestServer = .{ .server = try any.listen(io, .{ .reuse_address = true }), .io = io, .requests = 1, .port = 0 };
+    ts.port = ts.server.socket.address.getPort();
+    const thread = try std.Thread.spawn(.{}, TestServer.run, .{&ts});
+    var answered: BodyWatch = .{};
+    const got = sendSecret(&answered, ts.port, 200);
+    thread.join();
+    ts.server.deinit(io);
+    try got;
+    try answered.expectZeroed();
+
+    // Given up on: a server that takes the connection and says nothing.
+    var silent = try any.listen(io, .{ .reuse_address = true });
+    const port = silent.socket.address.getPort();
+    var late: BodyWatch = .{};
+    try sendSecret(&late, port, 0);
+    try late.expectZeroed();
+
+    // Refused.
+    silent.deinit(io);
+    var refused: BodyWatch = .{};
+    try sendSecret(&refused, port, 0);
+    try refused.expectZeroed();
+
+    // Never started: memory ran out after the copy was made.
+    var short: BodyWatch = .{ .left = 2 };
+    try sendSecret(&short, port, 0);
+    try short.expectZeroed();
 }
