@@ -141,9 +141,14 @@ export async function checkDialog(browser, url, errors) {
   await page.evaluate(() => window.nanoui.exports.nanoui_web_key(0, 122, 2, 0));
   await reads('abc');
 
-  // Saving is offered to the view from a field, for either modifier's key.
-  await page.evaluate(() => window.nanoui.exports.nanoui_web_key(0, 115, 2, 0));
-  await reads('saved abc');
+  // Saving and a new workflow are offered to the view from a field, for
+  // either modifier's key: Ctrl (2) and Cmd (8).
+  for (const mods of [2, 8]) {
+    for (const [key, said] of [['s', 'saved abc'], ['n', 'new abc']]) {
+      await page.evaluate(([key, mods]) => window.nanoui.exports.nanoui_web_key(0, key, mods, 0), [key.charCodeAt(0), mods]);
+      await reads(said);
+    }
+  }
 
   const off = await button('Delete').evaluate(node => node.getBoundingClientRect().toJSON());
   await page.mouse.move(off.x + off.width / 2, off.y + off.height / 2);

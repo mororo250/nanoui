@@ -14,14 +14,18 @@ const State = struct {
     chosen: usize = 0,
     /// The row of the list that Down moved to.
     active: usize = 0,
-    /// Ctrl+S or Cmd+S was offered to the view.
-    saved: bool = false,
+    /// The last of Ctrl or Cmd with S or N that was offered to the view.
+    offered: enum { nothing, saved, new } = .nothing,
     /// Where the view moves the keyboard on its next frame.
     focus: enum { none, cancel, option, choice, ask } = .none,
 
     fn view(s: *State, c: *ui.Context) void {
         if (c.shortcut(.{ .key = 's', .ctrl = true }) or c.shortcut(.{ .key = 's', .cmd = true })) {
-            s.saved = true;
+            s.offered = .saved;
+            c.changed = true;
+        }
+        if (c.shortcut(.{ .key = 'n', .ctrl = true }) or c.shortcut(.{ .key = 'n', .cmd = true })) {
+            s.offered = .new;
             c.changed = true;
         }
         const root = ui.div(c).column().sizeFull().p(20).gap(8);
@@ -54,7 +58,7 @@ const State = struct {
             const said = ui.div(c).h(16);
             defer said.end();
             ui.access.describe(c, said.index, .{ .role = .status });
-            if (s.query.text().len > 0) ui.label(c, if (s.saved) c.print("saved {s}", .{s.query.text()}) else s.query.text());
+            if (s.query.text().len > 0) ui.label(c, if (s.offered != .nothing) c.print("{t} {s}", .{ s.offered, s.query.text() }) else s.query.text());
         }
         {
             const row = ui.div(c).row().gap(6);
