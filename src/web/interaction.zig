@@ -1,6 +1,7 @@
 //! Synchronous browser boundary. JS copies published data before returning.
 const std = @import("std");
 const web = @import("web.zig");
+const hits = @import("../ui/context_hits.zig");
 const ui = @import("../ui/ui.zig");
 
 extern "nanoui_web" fn semantics_enabled() bool;
@@ -17,6 +18,8 @@ const Item = struct {
     header: bool,
     password: bool,
     file_picker: ?@import("file_bridge.zig").Descriptor,
+    /// Something is painted over part of it: its node must not take the pointer.
+    covered: bool,
     /// A heading's level (0: assume 2) and the list or listbox it is in (0: none).
     level: u8,
     container: u64,
@@ -71,6 +74,7 @@ pub fn publish(s: *web.Surface) void {
         .password = el.password,
         // A disabled bound button keeps its request; its node ignores clicks.
         .file_picker = if (el.role == .button) s.files.descriptor(el.id) else null,
+        .covered = el.role == .button and s.files.buttons.contains(el.id) and hits.covered(&s.ctx, el.id),
         .level = el.level,
         .container = el.container,
         .controls = el.controls,
@@ -123,6 +127,13 @@ export fn nanoui_web_selection_len() usize {
 export fn nanoui_web_selection() ?[*]const u8 {
     const s = web.active orelse return null;
     return s.ctx.selection.text.items.ptr;
+}
+
+/// What the pointer is on at a point of the last frame, or 0.
+export fn nanoui_web_hit_at(x: f32, y: f32) u64 {
+    const s = web.active orelse return 0;
+    const hit = hits.topHit(&s.ctx, .{ .x = x, .y = y }) orelse return 0;
+    return hit.id;
 }
 
 export fn nanoui_web_text_buffer() [*]u8 {

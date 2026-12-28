@@ -1,6 +1,7 @@
 //! Pointer ownership from painted hit boxes, with optional keyboard modality.
 const std = @import("std");
 const context = @import("context.zig");
+const types = @import("types.zig");
 const Context = context.Context;
 const none = context.none;
 
@@ -34,17 +35,45 @@ pub fn computeHot(c: *Context) void {
     c.hot_index = none;
     c.hot_path.clearRetainingCapacity();
     if (c.keyboard_hides_hover and c.keyboard_modality) return;
+    const h = topHit(c, c.input.mouse) orelse return;
+    c.hot = h.id;
+    c.hot_index = h.index;
+    hotPath(c, h);
+}
+
+/// The box on top at `p`, of those that take the pointer, as last painted.
+pub fn topHit(c: *const Context, p: types.Point) ?context.Hit {
     var i = c.hits.items.len;
     while (i > 0) {
         i -= 1;
         const h = c.hits.items[i];
-        if (!h.scroll and !h.scroll_x and h.rect.contains(c.input.mouse)) {
-            c.hot = h.id;
-            c.hot_index = h.index;
-            hotPath(c, h);
-            return;
+        if (!h.scroll and !h.scroll_x and h.rect.contains(p)) return h;
+    }
+    return null;
+}
+
+/// Whether a box painted after `id`, not one inside it, takes the pointer
+/// somewhere on it.
+pub fn covered(c: *const Context, id: u64) bool {
+    var at: ?context.Hit = null;
+    for (c.hits.items) |h| {
+        if (h.scroll or h.scroll_x) continue;
+        if (h.id == id) {
+            at = h;
+        } else if (at) |under| {
+            const shared = under.rect.intersect(h.rect);
+            if (shared.w > 0 and shared.h > 0 and !within(c, h.index, under.index)) return true;
         }
     }
+    return false;
+}
+
+fn within(c: *const Context, index: u32, ancestor: u32) bool {
+    var i = index;
+    while (i != none and i < c.nodes.items.len) : (i = c.nodes.items[i].parent) {
+        if (i == ancestor) return true;
+    }
+    return false;
 }
 
 /// Interactive ancestors in the previous painted tree.

@@ -11,7 +11,7 @@ async function checkAccents(context, page) {
     const texts = [];
     const layer = createSemantics(canvas, ([kind, , data]) => {
       if (kind === 'text') texts.push(new TextDecoder().decode(data));
-    });
+    }, undefined, () => 1n);
     const rect = { x: 0, y: 0, w: 80, h: 20 };
     const field = { id: '1', role: 'text_field', enabled: true, password: true, rect };
     layer.publish(JSON.stringify({ items: [field], focus: field }));
@@ -47,7 +47,7 @@ export async function checkSemantics(browser, url, errors) {
       const texts = [];
       const layer = createSemantics(canvas, ([kind, , data]) => {
         if (kind === 'text') texts.push(new TextDecoder().decode(data));
-      });
+      }, undefined, () => 1n);
       for (const password of [true, false]) {
         const rect = { x: 0, y: 0, w: 80, h: 20 };
         const field = { id: '1', role: 'text_field', enabled: true, password, rect };

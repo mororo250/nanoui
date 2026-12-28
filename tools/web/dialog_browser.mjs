@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 
 export async function checkDialog(browser, url, errors) {
-  const context = await browser.newContext({ viewport: { width: 420, height: 400 } });
+  const context = await browser.newContext({ viewport: { width: 420, height: 400 }, hasTouch: true });
   const page = await context.newPage();
   page.on('pageerror', e => errors.push(e.message));
   await page.goto(url + '/dialog-probe.html');
@@ -71,8 +71,55 @@ export async function checkDialog(browser, url, errors) {
     assert.equal(await choice.textContent(), name, `${key} after ArrowDown`);
   }
 
-  // Text typed before the frame that hands the field the keyboard.
   const query = dialog.getByRole('searchbox', { name: 'Query' });
+  // The list lies over the search field and over a file button: the pointer on
+  // it is the list's, for a mouse and for a finger.
+  const attach = layer.getByRole('button', { name: 'Attach' });
+  const shared = async (a, b) => {
+    const [p, q] = [await a.boundingBox(), await b.boundingBox()];
+    const [left, right] = [Math.max(p.x, q.x), Math.min(p.x + p.width, q.x + q.width)];
+    const [top, bottom] = [Math.max(p.y, q.y), Math.min(p.y + p.height, q.y + q.height)];
+    assert.ok(right > left && bottom > top, 'they overlap');
+    return [(left + right) / 2, (top + bottom) / 2];
+  };
+  const open = async () => {
+    await choice.focus();
+    await page.keyboard.press('Enter');
+    await beta.waitFor({ timeout: 5000 });
+    await frames();
+  };
+  const chooses = async name => {
+    await beta.waitFor({ state: 'detached', timeout: 5000 });
+    await becomes('Kind');
+    assert.equal(await choice.textContent(), name);
+  };
+  let pickers = 0;
+  page.on('filechooser', () => pickers++);
+  const alpha = layer.getByRole('menuitem', { name: 'Alpha' });
+  for (const press of [(x, y) => page.mouse.click(x, y), (x, y) => page.touchscreen.tap(x, y)]) {
+    await open();
+    const over = await shared(alpha, query);
+    await page.mouse.move(...over);
+    await frames();
+    assert.notEqual(await page.evaluate(() => window.nanoui.canvas.style.cursor), 'text');
+    // What has the DOM's focus as the press ends, before any frame.
+    await page.evaluate(() => window.addEventListener('pointerup', () => {
+      window.focusAtRelease = document.activeElement.getAttribute('aria-label');
+    }, { once: true }));
+    await press(...over);
+    assert.notEqual(await page.evaluate(() => window.focusAtRelease), 'Query');
+    await chooses('Alpha');
+
+    await open();
+    await press(...await shared(beta, attach));
+    await chooses('Beta');
+  }
+  assert.equal(pickers, 0, 'the file dialog of a covered button');
+  // With nothing over it, the field takes the press.
+  await query.click({ force: true });
+  await becomes('Query');
+
+  // Text typed before the frame that hands the field the keyboard.
   await query.evaluate(node => {
     node.focus();
     for (const data of ['a', 'b']) node.dispatchEvent(new InputEvent('input', { inputType: 'insertText', data }));

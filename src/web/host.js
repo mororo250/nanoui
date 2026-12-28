@@ -481,7 +481,7 @@ export function createHost(canvas, options = {}) {
           if (stopped) return;
           inputEvents.push(event);
           request();
-        }, pickFromZig);
+        }, pickFromZig, (x, y) => BigInt.asUintN(64, runtime.exports.nanoui_web_hit_at(x, y)));
       }
       if (cpu) {
         context = webglContext(canvas);

@@ -9,7 +9,7 @@ let nextProjection = 0;
 const isEditor = node => node?.tagName === "TEXTAREA" || node?.tagName === "INPUT";
 const takesFocus = node => node?.tagName === "BUTTON" || isEditor(node);
 
-export function createSemantics(canvas, send, pickFile) {
+export function createSemantics(canvas, send, pickFile, hitAt) {
   const prefix = `nanoui-${++nextProjection}-`;
   const domId = id => `${prefix}${id}`;
   const root = document.createElement("div");
@@ -261,7 +261,8 @@ export function createSemantics(canvas, send, pickFile) {
         if (isEditor(node)) mirror(node, item, snapshot.focus);
         if (item.file_picker) {
           fileButtons.set(id, item.file_picker);
-          node.style.pointerEvents = "auto";
+          // Under a popup, the pointer is the popup's: it goes to the canvas.
+          node.style.pointerEvents = item.covered ? "none" : "auto";
           node.style.cursor = "pointer";
         } else if (fileButtons.delete(id)) {
           node.style.pointerEvents = "none";
@@ -382,16 +383,12 @@ export function createSemantics(canvas, send, pickFile) {
   view?.addEventListener("resize", relayout);
   view?.addEventListener("scroll", relayout);
 
-  // The enabled editor under a canvas point, so a tap can focus it while the
-  // browser still treats the event as a user gesture (iOS shows its
-  // keyboard only then).
+  // The enabled editor on top at a canvas point, so a tap can focus it while
+  // the browser still treats the event as a user gesture (iOS shows its
+  // keyboard only then). One under a popup or a dialog is not there.
   function editorAt(x, y) {
-    for (const node of nodes.values()) {
-      const r = node.box;
-      if (isEditor(node) && node.getAttribute("aria-disabled") !== "true" && r &&
-          x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h) return node;
-    }
-    return null;
+    const node = nodes.get(hitAt(x, y));
+    return isEditor(node) && node.getAttribute("aria-disabled") !== "true" ? node : null;
   }
 
   return { root, publish, editorAt, setCanvas(next) {

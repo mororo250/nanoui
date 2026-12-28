@@ -59,6 +59,8 @@ const State = struct {
         {
             const row = ui.div(c).row().gap(6);
             defer row.end();
+            // Only under the list, so that Tab goes round as before without it.
+            if (s.list) attach(c);
             _ = ui.button(c, "Delete", .{ .disabled = true });
             if (ui.button(c, "Cancel", .{ .focusable = true }).clicked) {
                 s.open = false;
@@ -70,6 +72,18 @@ const State = struct {
         if (s.list) s.options(c);
     }
 
+    /// A button that opens the browser's file dialog.
+    fn attach(c: *ui.Context) void {
+        const box = ui.div(c).w(64).h(24).control();
+        defer box.end();
+        ui.label(c, "Attach");
+        ui.access.describe(c, box.index, .{ .role = .button, .label = "Attach" });
+        _ = c.interact(box.index, .{});
+        nanoui.file_picker.bind(c, box.index, .{}, null, ignore) catch |err| std.log.warn("attach: {t}", .{err});
+    }
+
+    fn ignore(_: ?*anyopaque, _: nanoui.file_picker.Result) void {}
+
     /// Gives the keyboard to the element just built, if it is the one asked for.
     fn take(s: *State, c: *ui.Context, what: @TypeOf(s.focus)) void {
         if (s.focus != what) return;
@@ -79,7 +93,8 @@ const State = struct {
     }
 
     fn options(s: *State, c: *ui.Context) void {
-        const list = ui.div(c).fixed().layer(101).offset(48, 230).column().w(160).bg(c.theme.surface);
+        // Over the search field and the row of buttons.
+        const list = ui.div(c).fixed().layer(101).offset(48, 96).column().w(160).bg(c.theme.surface).occlude();
         defer list.end();
         ui.access.describe(c, list.index, .{ .role = .menu, .label = "Kinds" });
         if (c.shortcut(.{ .key = ui.Shortcut.down })) {
@@ -88,7 +103,7 @@ const State = struct {
             c.changed = true;
         }
         for (names, 0..) |name, k| {
-            const item = ui.div(c).h(24).control();
+            const item = ui.div(c).h(40).control();
             defer item.end();
             ui.label(c, name);
             ui.access.describe(c, item.index, .{ .role = .menu_item, .label = name });
