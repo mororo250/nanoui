@@ -17,10 +17,13 @@ export function keyCode(name) {
 // key(kind, code, mods, typed) and resize(width?, height?). Coordinates are
 // CSS pixels from the canvas origin. selection(), when there is one, is the
 // text selected on the canvas, which the browser's Copy then takes.
+// pending(), when there is one, says that a key the sink took has not reached a
+// frame yet: the DOM's focus may then be behind the view's, so Return and Space
+// on a button wait their turn as keys instead of pressing it.
 // focusAt(x, y) may name an element to focus instead of the canvas for a
 // press there. Returns a function that removes every listener.
 export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale, focusAt } = {}) {
-  const { pointer, pinch, wheel, key, resize, selection } = sink;
+  const { pointer, pinch, wheel, key, resize, selection, pending } = sink;
   const listeners = [];
   const on = (object, name, fn, opts) => { object.addEventListener(name, fn, opts); listeners.push(() => object.removeEventListener(name, fn, opts)); };
   if (keyboard) {
@@ -39,7 +42,7 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
         return;
       }
       if (e.defaultPrevented || e.isComposing || !keyboard(e)) return;
-      if (e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ")) return;
+      if (e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ") && !pending?.()) return;
       const editing = keyTargets.some(t => t && t !== canvas && t.contains?.(e.target)) &&
         (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");
       // Keep browser clipboard events on the semantic editor, even

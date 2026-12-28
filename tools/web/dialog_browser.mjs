@@ -57,6 +57,20 @@ export async function checkDialog(browser, url, errors) {
   await becomes('Kind');
   assert.equal(await choice.textContent(), 'Beta');
 
+  // Return and Space sent with the arrow, before the DOM's focus has moved:
+  // they take the row the arrow went to.
+  for (const [key, name] of [['Enter', 'Alpha'], ['Space', 'Beta']]) {
+    const chosen = await choice.textContent();
+    await choice.focus();
+    await page.keyboard.press('Enter');
+    await becomes(chosen);
+    await frames();
+    await Promise.all([page.keyboard.press('ArrowDown'), page.keyboard.press(key)]);
+    await beta.waitFor({ state: 'detached', timeout: 5000 });
+    await becomes('Kind');
+    assert.equal(await choice.textContent(), name, `${key} after ArrowDown`);
+  }
+
   // Text typed before the frame that hands the field the keyboard.
   const query = dialog.getByRole('searchbox', { name: 'Query' });
   await query.evaluate(node => {
@@ -79,6 +93,10 @@ export async function checkDialog(browser, url, errors) {
   // The demo shell keeps Ctrl+Z for the browser, so it goes to Zig directly.
   await page.evaluate(() => window.nanoui.exports.nanoui_web_key(0, 122, 2, 0));
   await reads('abc');
+
+  // Saving is offered to the view from a field, for either modifier's key.
+  await page.evaluate(() => window.nanoui.exports.nanoui_web_key(0, 115, 2, 0));
+  await reads('saved abc');
 
   const off = await button('Delete').evaluate(node => node.getBoundingClientRect().toJSON());
   await page.mouse.move(off.x + off.width / 2, off.y + off.height / 2);

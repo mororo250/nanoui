@@ -90,7 +90,9 @@ export fn nanoui_web_key(kind: u32, code: u32, mods: u32, typed: u32) void {
         c.input.queueKeyUp(c.gpa, shortcut);
     } else if (kind == 0) {
         c.input.repeat = mods & 16 != 0;
-        if (c.focused_text == null or (shortcut.ctrl and !shortcut.alt and (shortcut.key == 'z' or shortcut.key == 'y')))
+        // A field keeps the chords, but not these: the view's history, and saving.
+        if (c.focused_text == null or (!shortcut.alt and ((shortcut.ctrl and (shortcut.key == 'z' or shortcut.key == 'y')) or
+            ((shortcut.ctrl or shortcut.cmd) and shortcut.key == 's'))))
             c.input.shortcut = shortcut;
         c.input.key = switch (shortcut.key) {
             Sc.backspace => .backspace,

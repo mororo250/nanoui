@@ -509,7 +509,7 @@ export function createHost(canvas, options = {}) {
       if (webgl) watchContext();
       resize(...(lastResize ?? [options.width, options.height, options.scale]));
       if (canvas.getBoundingClientRect) {
-        unbindInput = bindInput(canvas, { pointer, pinch, wheel, key, resize, selection }, {
+        unbindInput = bindInput(canvas, { pointer, pinch, wheel, key, resize, selection, pending: () => inputEvents.some(event => event[0] === "key" && event[1] === 0) }, {
           keyboard: options.keyboard,
           keyTargets: semantics ? [canvas, semantics.root] : [canvas],
           scale: options.scale,

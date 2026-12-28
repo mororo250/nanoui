@@ -12,10 +12,18 @@ const State = struct {
     open: bool = false,
     list: bool = false,
     chosen: usize = 0,
+    /// The row of the list that Down moved to.
+    active: usize = 0,
+    /// Ctrl+S or Cmd+S was offered to the view.
+    saved: bool = false,
     /// Where the view moves the keyboard on its next frame.
     focus: enum { none, cancel, option, choice, ask } = .none,
 
     fn view(s: *State, c: *ui.Context) void {
+        if (c.shortcut(.{ .key = 's', .ctrl = true }) or c.shortcut(.{ .key = 's', .cmd = true })) {
+            s.saved = true;
+            c.changed = true;
+        }
         const root = ui.div(c).column().sizeFull().p(20).gap(8);
         defer root.end();
         if (ui.button(c, "Ask", .{ .focusable = true }).clicked) {
@@ -33,6 +41,7 @@ const State = struct {
         ui.access.describe(c, choice.index, .{ .role = .combobox, .label = "Kind", .value = names[s.chosen], .expanded = s.list });
         if (c.interact(choice.index, .{ .focusable = true }).clicked) {
             s.list = true;
+            s.active = s.chosen;
             s.focus = .option;
             c.changed = true;
         }
@@ -45,7 +54,7 @@ const State = struct {
             const said = ui.div(c).h(16);
             defer said.end();
             ui.access.describe(c, said.index, .{ .role = .status });
-            if (s.query.text().len > 0) ui.label(c, s.query.text());
+            if (s.query.text().len > 0) ui.label(c, if (s.saved) c.print("saved {s}", .{s.query.text()}) else s.query.text());
         }
         {
             const row = ui.div(c).row().gap(6);
@@ -73,6 +82,11 @@ const State = struct {
         const list = ui.div(c).fixed().layer(101).offset(48, 230).column().w(160).bg(c.theme.surface);
         defer list.end();
         ui.access.describe(c, list.index, .{ .role = .menu, .label = "Kinds" });
+        if (c.shortcut(.{ .key = ui.Shortcut.down })) {
+            s.active = (s.active + 1) % names.len;
+            s.focus = .option;
+            c.changed = true;
+        }
         for (names, 0..) |name, k| {
             const item = ui.div(c).h(24).control();
             defer item.end();
@@ -84,7 +98,7 @@ const State = struct {
                 s.focus = .choice;
                 c.changed = true;
             }
-            if (k == s.chosen) s.take(c, .option);
+            if (k == s.active) s.take(c, .option);
         }
     }
 };
