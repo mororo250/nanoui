@@ -129,7 +129,7 @@ pub const Drawn = struct {
 /// caret. When `follow` (the caret moved, the text changed), scrolled to
 /// keep the caret in view within `view_h`; else where the wheel left it,
 /// or where a reveal request for box `id` asks (`Input.a11y_reveal`).
-pub fn draw(c: *Context, id: u64, s: []const u8, e: *EditState, style: types.TextStyle, lines: []const Line, view_h: f32, focused: bool, follow: bool, block: bool, caret_shown: bool, placeholder: []const u8, placeholder_color: types.Color, suggestion: []const u8, caret: Caret, caret_color: types.Color, misspellings: []const @import("text_services.zig").ByteRange) Drawn {
+pub fn draw(c: *Context, id: u64, s: []const u8, e: *EditState, style: types.TextStyle, lines: []const Line, view_h: f32, focused: bool, follow: bool, block: bool, caret_shown: bool, placeholder: []const u8, placeholder_color: types.Color, suggestion: []const u8, caret: Caret, caret_color: types.Color, misspellings: []const @import("text_services.zig").ByteRange, view_w: ?f32) Drawn {
     const th = c.theme;
     const lh = c.text.lineHeight(style);
     const k = lineOf(lines, e.caret);
@@ -142,7 +142,17 @@ pub fn draw(c: *Context, id: u64, s: []const u8, e: *EditState, style: types.Tex
     e.scroll_y = @import("access_range.zig").revealScroll(c, id, s, lines, lh, e.scroll_y, view_h);
     const total = @as(f32, @floatFromInt(lines.len)) * lh;
     e.scroll_y = @max(0, @min(e.scroll_y, total - view_h));
-    _ = c.leaf(.{ .width = .{ .px = 1 }, .height = .{ .px = total } }, .none, null);
+    // Unwrapped, as wide as the widest line and the caret after it.
+    var width: f32 = 1;
+    if (view_w) |view| {
+        for (lines) |l| width = @max(width, caretX(c, s, style, l, l.stop) + 2);
+        if (focused and follow and view > 0) {
+            if (cx - e.scroll_x > view - 2) e.scroll_x = cx - view + 2;
+            if (cx - e.scroll_x < 0) e.scroll_x = cx;
+        }
+        e.scroll_x = @max(0, @min(e.scroll_x, width - view));
+    } else e.scroll_x = 0;
+    _ = c.leaf(.{ .width = .{ .px = width }, .height = .{ .px = total } }, .none, null);
     const lo = @min(e.caret, e.anchor);
     const hi = @max(e.caret, e.anchor);
     for (lines, 0..) |l, row| {
@@ -180,5 +190,5 @@ pub fn draw(c: *Context, id: u64, s: []const u8, e: *EditState, style: types.Tex
         const inset: f32 = if (block) 0 else caret.inset;
         _ = c.leaf(.{ .absolute = true, .width = .{ .px = w }, .height = .{ .px = @max(1, lh - 2 * inset) }, .radius = if (block) 0 else caret.radius, .background = if (block) th.accent.alpha(0.45) else caret_color, .offset = .{ .x = cx, .y = cy + inset } }, .none, null);
     }
-    return .{ .caret = .{ .x = cx, .y = cy - e.scroll_y }, .line = k, .lines = lines.len };
+    return .{ .caret = .{ .x = cx - e.scroll_x, .y = cy - e.scroll_y }, .line = k, .lines = lines.len };
 }

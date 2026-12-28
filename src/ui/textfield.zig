@@ -329,6 +329,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         .border = if (opts.bare) null else th.border,
         .align_items = if (multi) .start else .center,
         .clip = true,
+        .scroll_x = multi and !opts.wrap,
     }, null);
     defer c.end();
     textedit.rehome(c, buffer, c.node(i).id);
@@ -371,10 +372,14 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         e.keys.wipeRing();
     }
     if (given_focus) e.unfocus();
-    const wrap_w: f32 = if (it.rect) |r| @max(1, r.w - 2 * pad_x) else 1e6;
+    const inner_w: f32 = if (it.rect) |r| @max(0, r.w - 2 * pad_x) else 0;
+    const wrap_w: f32 = if (!opts.wrap or it.rect == null) 1e9 else @max(1, inner_w);
     const lh_ = c.text.lineHeight(style);
     if (multi) if (c.scroll.get(it.id)) |v| {
         e.scroll_y = v;
+    };
+    if (multi and !opts.wrap) if (c.scroll_x.get(it.id)) |v| {
+        e.scroll_x = v;
     };
     const caret_before = .{ e.caret, e.anchor, buffer.text().len };
 
@@ -386,7 +391,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         const prev_caret = e.caret;
         const was_focused = e.had_focus;
         if (it.rect) |r| {
-            const local_x = c.input.mouse.x - r.x - pad_x + if (multi) 0 else e.scroll_x;
+            const local_x = c.input.mouse.x - r.x - pad_x + if (multi and opts.wrap) 0 else e.scroll_x;
             const local_y = c.input.mouse.y - r.y - pad_y + e.scroll_y;
             const pressed = c.input.pressed and c.input.button == .left and !c.input.ctrl and it.hovered;
             if (pressed or (e.selecting and c.input.down)) {
@@ -474,8 +479,9 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         // Past its most lines it scrolls: the wheel's, and a scrollbar.
         c.node(i).style.scroll = lines.len > opts.max_lines;
         const follow = result.changed or e.caret != caret_before[0] or e.anchor != caret_before[1] or s.len != caret_before[2];
-        const d = lines_mod.draw(c, it.id, s, e, style, lines, view_h, focused, follow, result.vim_normal, caret_shown, opts.placeholder, opts.placeholder_color orelse th.muted, opts.suggestion, opts.caret, opts.caret_color orelse th.accent, miss);
+        const d = lines_mod.draw(c, it.id, s, e, style, lines, view_h, focused, follow, result.vim_normal, caret_shown, opts.placeholder, opts.placeholder_color orelse th.muted, opts.suggestion, opts.caret, opts.caret_color orelse th.accent, miss, if (opts.wrap) null else inner_w);
         c.scroll.put(c.gpa, it.id, e.scroll_y) catch {};
+        if (!opts.wrap) c.scroll_x.put(c.gpa, it.id, e.scroll_x) catch {};
         result.line = d.line;
         result.lines = d.lines;
         if (focused) {
@@ -488,9 +494,9 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
                 .anchor = e.anchor,
                 .marked = e.marked,
                 .caret_rect = .{ .x = r.x + pad_x + d.caret.x, .y = r.y + pad_y + d.caret.y, .w = opts.caret.width, .h = lh_ },
-                .ends = if (e.caret != e.anchor) lines_mod.ends(c, s, style, lines, @min(e.caret, e.anchor), @max(e.caret, e.anchor), r.x + pad_x, r.y + pad_y - e.scroll_y, lh_) else null,
+                .ends = if (e.caret != e.anchor) lines_mod.ends(c, s, style, lines, @min(e.caret, e.anchor), @max(e.caret, e.anchor), r.x + pad_x - e.scroll_x, r.y + pad_y - e.scroll_y, lh_) else null,
                 .style = lines_mod.drawn(style, opts.color orelse th.text),
-                .lines = .{ .lines = lines, .origin = .{ .x = r.x + pad_x, .y = r.y + pad_y - e.scroll_y }, .line_height = lh_, .caret_line = d.line },
+                .lines = .{ .lines = lines, .origin = .{ .x = r.x + pad_x - e.scroll_x, .y = r.y + pad_y - e.scroll_y }, .line_height = lh_, .caret_line = d.line },
                 .services = .{ .capabilities = .{ .mark_spelling = marks } },
                 .misspellings = miss,
             };

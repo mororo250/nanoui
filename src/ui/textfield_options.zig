@@ -43,6 +43,10 @@ pub const Options = struct {
     /// (or Option-Return) starts a new line, Return still submits.
     multiline: bool = false,
     max_lines: u16 = 8,
+    /// A multiline field wraps its lines to its width. Without, as for
+    /// source code, a line ends only at its newline, and the field scrolls
+    /// sideways after the caret and with the wheel.
+    wrap: bool = true,
     /// Its lines' height in points (`TextStyle.line_height`); 0 is the font's.
     line_height: f32 = 0,
     /// The placeholder's color; the theme's muted text if null.

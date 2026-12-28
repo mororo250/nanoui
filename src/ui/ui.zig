@@ -553,6 +553,7 @@ test {
     _ = @import("tests_textedit.zig");
     _ = @import("tests_textedit_history.zig");
     _ = @import("tests_secret.zig");
+    _ = @import("tests_textfield_nowrap.zig");
     _ = @import("undo_offer.zig");
     _ = @import("tests_undo_offer.zig");
     _ = @import("tests_field.zig");
