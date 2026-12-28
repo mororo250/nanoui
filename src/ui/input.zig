@@ -320,6 +320,14 @@ pub const KeyState = struct {
     vim_op_count: u16 = 0,
     vim_prefix: u8 = 0,
     vim_find: [2]u8 = .{ 0, 0 },
+
+    /// Forgets what was killed or yanked, zeroing it.
+    pub fn wipeRing(k: *KeyState) void {
+        @import("secret.zig").wipe(std.mem.asBytes(&k.ring));
+        k.ring_count = 0;
+        k.last_kill = false;
+        k.yanked = null;
+    }
 };
 
 /// The pointer button of a press: clicks, presses and double clicks are

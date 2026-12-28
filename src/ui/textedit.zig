@@ -104,16 +104,16 @@ pub fn handleUndoShortcuts(c: *Context, b: *tf.TextBuffer, e: *EditState, r: *tf
     if (c.undo_op != .none) {
         const redo = c.undo_op == .redo;
         c.undo_op = .none;
-        keymap.undoStep(c.gpa, b, e, r, redo);
+        keymap.undoStep(&c.gpa, b, e, r, redo);
         c.changed = true;
         return true;
     }
     if (c.shortcut(.{ .key = 'z', .cmd = true, .shift = true }) or c.shortcut(.{ .key = 'y', .cmd = true })) {
-        keymap.undoStep(c.gpa, b, e, r, true);
+        keymap.undoStep(&c.gpa, b, e, r, true);
         return true;
     }
     if (c.shortcut(.{ .key = 'z', .cmd = true })) {
-        keymap.undoStep(c.gpa, b, e, r, false);
+        keymap.undoStep(&c.gpa, b, e, r, false);
         return true;
     }
     return false;
@@ -127,7 +127,7 @@ pub fn commitUndo(c: *Context, b: *tf.TextBuffer, e: *EditState, r: *const tf.Re
     // marked text joins the run, so undo after 日本 does not bring back
     // the kana it was composed from (NSTextView: one step).
     for (ops) |op| typing = typing and (op == .insert or op == .set_marked or op == .unmark);
-    e.undo.commit(c.gpa, b.text(), e.caret, r.changed, typing);
+    e.undo.commit(&c.gpa, b.text(), e.caret, r.changed, typing);
 }
 
 pub fn updateCaretBlink(c: *Context, was_focused: bool, changed: bool, moved: bool) void {
@@ -152,7 +152,7 @@ pub fn rehome(c: *Context, buffer: *tf.TextBuffer, id: u64) void {
             const replaced = c.edits.fetchPut(c.gpa, id, kv.value) catch kv;
             if (replaced) |value| {
                 var history = value.value.undo;
-                history.deinit(c.gpa);
+                history.deinit(&c.gpa);
             }
         }
     }

@@ -110,6 +110,7 @@ src/ui/div.zig        GPUI-style elements: ui.div(c).row().gap(8)…
 src/ui/list.zig       virtualized list (GPUI's uniform_list)
 src/ui/textfield.zig  the text field: selection, composition, clipboard
 src/ui/textinput.zig  NSTextInputClient: IME, key bindings → text ops
+src/ui/secret.zig     zeroes memory that may hold a password before it is let go
 src/ui/undo_offer.zig the Edit menu's Undo and Redo for a view's own steps (offerUndo);
                       undo_menu_mac.zig: the Mac's items, validated as the menu opens
 src/ui/text.zig       fonts, shaping, cached layouts, wrapping

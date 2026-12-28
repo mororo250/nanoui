@@ -495,6 +495,7 @@ pub fn begin(c: *Context) void {
         c.focus = c.input.a11y_press;
     @import("scroll.zig").updateScrollbarDrag(c);
     // Not at the frame's end: events until this one read what it built.
+    c.wipeSecrets();
     c.frame_memory.reset(&c.arena);
     c.textures.clearRetainingCapacity();
     c.gradients.clearRetainingCapacity();

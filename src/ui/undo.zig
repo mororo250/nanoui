@@ -4,8 +4,11 @@
 //! changed; one copy of the current text finds each change. A run of
 //! typing is one step, as both editors have it (in Vim, one insert
 //! session, with the command that began it); text the app sets between
-//! events is a step of its own, so undo never loses it silently.
+//! events is a step of its own, so undo never loses it silently. What it
+//! frees is zeroed: a field shown as a password may have shown its text
+//! before (a password field itself records nothing).
 const std = @import("std");
+const secret = @import("secret.zig");
 
 /// At byte `at`, `removed` gave way to `inserted`.
 const Step = struct {
@@ -33,9 +36,15 @@ const Step = struct {
             try s.removed.appendSlice(gpa, now[end .. at + gone]);
             try s.inserted.appendSlice(gpa, now[end .. at + gone]);
         }
-        try s.inserted.replaceRange(gpa, at - s.at, gone, came);
+        try replace(&s.inserted, gpa, at - s.at, gone, came);
     }
 };
+
+fn replace(list: *std.ArrayList(u8), gpa: std.mem.Allocator, at: usize, len: usize, bytes: []const u8) !void {
+    const before = list.items.len;
+    try list.replaceRange(gpa, at, len, bytes);
+    if (list.items.len < before) secret.wipe(list.items.ptr[list.items.len..before]);
+}
 
 /// What an undo or redo does to the text: the `len` bytes at `from` become
 /// `bytes`, which stay valid until the history changes.
@@ -54,7 +63,11 @@ pub const History = struct {
     /// Undo or redo ran in this event: nothing to record after it.
     restored: bool = false,
 
-    pub fn deinit(h: *History, gpa: std.mem.Allocator) void {
+    pub fn deinit(h: *History, child: *const std.mem.Allocator) void {
+        h.drop(secret.allocator(child));
+    }
+
+    fn drop(h: *History, gpa: std.mem.Allocator) void {
         h.truncate(gpa, 0);
         h.steps.deinit(gpa);
         h.now.deinit(gpa);
@@ -78,7 +91,7 @@ pub const History = struct {
     /// the last one. A gap in recorded edits invalidates the history, so
     /// running out of memory drops it.
     fn record(h: *History, gpa: std.mem.Allocator, text: []const u8, caret: usize, joins: bool) void {
-        h.tryRecord(gpa, text, caret, joins) catch h.deinit(gpa);
+        h.tryRecord(gpa, text, caret, joins) catch h.drop(gpa);
     }
 
     fn tryRecord(h: *History, gpa: std.mem.Allocator, text: []const u8, caret: usize, joins: bool) !void {
@@ -106,13 +119,14 @@ pub const History = struct {
             h.steps.appendAssumeCapacity(step);
             h.at += 1;
         }
-        try h.now.replaceRange(gpa, at, gone, came);
+        try replace(&h.now, gpa, at, gone, came);
         h.caret = caret;
     }
 
     /// Before an event: the text as it is now is a state (the first, or one
     /// the app set since).
-    pub fn begin(h: *History, gpa: std.mem.Allocator, text: []const u8, caret: usize) void {
+    pub fn begin(h: *History, child: *const std.mem.Allocator, text: []const u8, caret: usize) void {
+        const gpa = secret.allocator(child);
         h.restored = false;
         if (!h.started) {
             h.now.appendSlice(gpa, text) catch return;
@@ -125,7 +139,8 @@ pub const History = struct {
     }
 
     /// After an event: records the change, joining a run of typing.
-    pub fn commit(h: *History, gpa: std.mem.Allocator, text: []const u8, caret: usize, changed: bool, typing: bool) void {
+    pub fn commit(h: *History, child: *const std.mem.Allocator, text: []const u8, caret: usize, changed: bool, typing: bool) void {
+        const gpa = secret.allocator(child);
         if (h.restored) return;
         if (!changed) {
             if (h.started and caret != h.caret) h.group = false;
@@ -143,7 +158,8 @@ pub const History = struct {
 
     /// Takes back the last step, or null at the oldest. `text` is the field's:
     /// a change this event has not recorded yet is the step taken back.
-    pub fn undo(h: *History, gpa: std.mem.Allocator, text: []const u8, caret: usize) ?Change {
+    pub fn undo(h: *History, child: *const std.mem.Allocator, text: []const u8, caret: usize) ?Change {
+        const gpa = secret.allocator(child);
         if (h.started and !std.mem.eql(u8, h.now.items, text)) h.record(gpa, text, caret, false);
         if (!h.canUndo()) return null;
         const s = &h.steps.items[h.at - 1];
@@ -151,7 +167,8 @@ pub const History = struct {
         return h.move(gpa, s.at, s.inserted.items.len, s.removed.items, s.before);
     }
 
-    pub fn redo(h: *History, gpa: std.mem.Allocator, text: []const u8) ?Change {
+    pub fn redo(h: *History, child: *const std.mem.Allocator, text: []const u8) ?Change {
+        const gpa = secret.allocator(child);
         if (!h.canRedo() or !std.mem.eql(u8, h.now.items, text)) return null;
         const s = &h.steps.items[h.at];
         h.at += 1;
@@ -159,8 +176,8 @@ pub const History = struct {
     }
 
     fn move(h: *History, gpa: std.mem.Allocator, from: usize, len: usize, bytes: []const u8, caret: usize) ?Change {
-        h.now.replaceRange(gpa, from, len, bytes) catch {
-            h.deinit(gpa);
+        replace(&h.now, gpa, from, len, bytes) catch {
+            h.drop(gpa);
             return null;
         };
         h.caret = caret;
@@ -172,17 +189,17 @@ pub const History = struct {
 
 /// One event that leaves the text as `text`.
 fn edit(h: *History, gpa: std.mem.Allocator, text: []const u8, typing: bool) void {
-    h.begin(gpa, h.now.items, h.caret);
-    h.commit(gpa, text, text.len, true, typing);
+    h.begin(&gpa, h.now.items, h.caret);
+    h.commit(&gpa, text, text.len, true, typing);
 }
 
 fn back(h: *History, gpa: std.mem.Allocator) ?[]const u8 {
-    _ = h.undo(gpa, h.now.items, h.caret) orelse return null;
+    _ = h.undo(&gpa, h.now.items, h.caret) orelse return null;
     return h.now.items;
 }
 
 fn forth(h: *History, gpa: std.mem.Allocator) ?[]const u8 {
-    _ = h.redo(gpa, h.now.items) orelse return null;
+    _ = h.redo(&gpa, h.now.items) orelse return null;
     return h.now.items;
 }
 
@@ -195,8 +212,8 @@ fn kept(h: *const History) usize {
 test "typing is one step; undo and redo walk the states; a new change drops redo" {
     const gpa = std.testing.allocator;
     var h: History = .{};
-    defer h.deinit(gpa);
-    h.begin(gpa, "", 0);
+    defer h.deinit(&gpa);
+    h.begin(&gpa, "", 0);
     edit(&h, gpa, "a", true);
     edit(&h, gpa, "ab", true);
     edit(&h, gpa, "", false); // a kill
@@ -207,16 +224,16 @@ test "typing is one step; undo and redo walk the states; a new change drops redo
     edit(&h, gpa, "abc", true);
     try std.testing.expect(!h.canRedo());
     // Text the app set is a state of its own.
-    h.begin(gpa, "ls -la", 6);
+    h.begin(&gpa, "ls -la", 6);
     try std.testing.expectEqualStrings("abc", back(&h, gpa).?);
 }
 
 test "a change not yet recorded is what undo takes back" {
     const gpa = std.testing.allocator;
     var h: History = .{};
-    defer h.deinit(gpa);
-    h.begin(gpa, "abc", 3);
-    const change = h.undo(gpa, "ab", 2).?;
+    defer h.deinit(&gpa);
+    h.begin(&gpa, "abc", 3);
+    const change = h.undo(&gpa, "ab", 2).?;
     try std.testing.expectEqualStrings("c", change.bytes);
     try std.testing.expectEqual(2, change.from);
     try std.testing.expectEqual(3, change.caret);
@@ -225,7 +242,7 @@ test "a change not yet recorded is what undo takes back" {
 test "every step of any mix of changes can be undone and redone" {
     const gpa = std.testing.allocator;
     var h: History = .{};
-    defer h.deinit(gpa);
+    defer h.deinit(&gpa);
     var prng: std.Random.DefaultPrng = .init(1);
     const r = prng.random();
     var text: std.ArrayList(u8) = .empty;
@@ -236,7 +253,7 @@ test "every step of any mix of changes can be undone and redone" {
         states.deinit(gpa);
     }
     try states.append(gpa, try gpa.dupe(u8, ""));
-    h.begin(gpa, "", 0);
+    h.begin(&gpa, "", 0);
     for (0..2000) |_| {
         const from = r.uintAtMost(usize, text.items.len);
         const gone = r.uintAtMost(usize, @min(text.items.len - from, 3));
@@ -266,11 +283,11 @@ test "every step of any mix of changes can be undone and redone" {
 test "a 200 KiB text keeps every step, in memory that grows with the changes" {
     const gpa = std.testing.allocator;
     var h: History = .{};
-    defer h.deinit(gpa);
+    defer h.deinit(&gpa);
     var text: std.ArrayList(u8) = .empty;
     defer text.deinit(gpa);
     try text.appendNTimes(gpa, 'x', 200 * 1024);
-    h.begin(gpa, text.items, 0);
+    h.begin(&gpa, text.items, 0);
     // A thousand separate changes in the middle, then one long run.
     for (0..1000) |i| {
         try text.insert(gpa, 100_000 + i, 'y');

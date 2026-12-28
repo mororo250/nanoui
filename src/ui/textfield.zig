@@ -4,6 +4,7 @@
 //! scrolls sideways to keep the caret in view, or (`multiline`) lines that
 //! wrap and grow, then scroll (textfield_lines.zig).
 const std = @import("std");
+const secret = @import("secret.zig");
 const keymap = @import("keymap.zig");
 const types = @import("types.zig");
 const utf8 = @import("utf8.zig");
@@ -29,10 +30,12 @@ pub const TextBuffer = struct {
     last_id: u64 = 0,
     /// Asked to take the keyboard (`focus`): its field does, next frame.
     want_focus: bool = false,
-    const gpa = std.heap.c_allocator;
+    /// What `buf` is allocated from. It may hold a password, so every block
+    /// and every byte it lets go of is zeroed.
+    child: std.mem.Allocator = std.heap.c_allocator,
 
     pub fn deinit(b: *TextBuffer) void {
-        b.buf.deinit(gpa);
+        b.buf.deinit(secret.allocator(&b.child));
         b.* = .{};
     }
 
@@ -52,12 +55,14 @@ pub const TextBuffer = struct {
         // A part of its own text (trimmed): moved to the front, in place.
         if (s.len > 0 and @intFromPtr(s.ptr) >= @intFromPtr(items.ptr) and @intFromPtr(s.ptr) < @intFromPtr(items.ptr) + items.len) {
             std.mem.copyForwards(u8, items[0..s.len], s);
+            secret.wipe(items[s.len..]);
             b.buf.shrinkRetainingCapacity(s.len);
         } else _ = b.replace(0, items.len, s);
         b.want_caret = b.buf.items.len;
     }
 
     pub fn clear(b: *TextBuffer) void {
+        secret.wipe(b.buf.items);
         b.buf.clearRetainingCapacity();
         b.want_caret = 0;
     }
@@ -74,7 +79,9 @@ pub const TextBuffer = struct {
     /// Replaces bytes [from, to) with `s`; returns the bytes inserted:
     /// all of them, or none (and nothing changes) when memory runs out.
     pub fn replace(b: *TextBuffer, from: usize, to: usize, s: []const u8) usize {
-        b.buf.replaceRange(gpa, from, to - from, s) catch return 0;
+        const before = b.buf.items.len;
+        b.buf.replaceRange(secret.allocator(&b.child), from, to - from, s) catch return 0;
+        if (b.buf.items.len < before) secret.wipe(b.buf.items.ptr[b.buf.items.len..before]);
         return s.len;
     }
 };
@@ -138,6 +145,7 @@ pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Optio
     switch (op) {
         .insert => |t_in| {
             var fbuf: [1024]u8 = undefined;
+            defer if (password) secret.wipe(&fbuf);
             const t = if (opts.filter) |f| filtered(f, t_in, &fbuf) else t_in;
             if (t.len == 0 and t_in.len > 0 and e.marked == null) return;
             const range = e.marked orelse .{ lo, hi };
@@ -357,6 +365,11 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
         keymap.replace(buffer, e, m[0], m[1], "", m[0], &result);
         e.marked = null;
     };
+    // No history and nothing killed: they would be copies of the password.
+    if (opts.password) {
+        e.undo.deinit(&c.gpa);
+        e.keys.wipeRing();
+    }
     if (given_focus) e.unfocus();
     const wrap_w: f32 = if (it.rect) |r| @max(1, r.w - 2 * pad_x) else 1e6;
     const lh_ = c.text.lineHeight(style);
@@ -389,7 +402,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
             if (!c.input.down) e.selecting = false;
         }
         textedit.focusSelect(c, e, opts.select_all_on_focus, buffer.text().len);
-        e.undo.begin(c.gpa, buffer.text(), e.caret);
+        if (!opts.password) e.undo.begin(&c.gpa, buffer.text(), e.caret);
         var took: keymap.Took = if (opts.keys != .system) keymap.handle(c, buffer, e, opts, &result) else .{};
         if (!took.key and textedit.handleUndoShortcuts(c, buffer, e, &result)) took.key = true;
         for (c.input.opsFor(it.id)) |op_in| {
@@ -432,7 +445,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
             .text_taken = took.text,
             .key_taken = took.key,
         });
-        textedit.commitUndo(c, buffer, e, &result, took.text, took.key);
+        if (opts.password) e.keys.wipeRing() else textedit.commitUndo(c, buffer, e, &result, took.text, took.key);
         textedit.updateCaretBlink(c, was_focused, result.changed, e.caret != prev_caret);
         if (result.changed or result.submitted) c.changed = true;
         // Escape gave the focus up during this build.
@@ -450,7 +463,7 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
     const edited = requested or result.changed or e.caret != caret_before[0] or e.anchor != caret_before[1] or c.input.pressed;
     const caret_shown = textedit.caretShown(c, e, focused, edited, result.vim_normal);
     // Copy before the app can move the buffer or the input method asks.
-    const s = c.alloc().dupe(u8, buffer.text()) catch buffer.text();
+    const s = c.frameText(buffer.text(), opts.password);
     const marks = opts.spelling and !opts.password;
     const miss = if (focused) @import("text_spell.zig").forField(c, it.id, s, marks) else &.{};
     if (multi) {

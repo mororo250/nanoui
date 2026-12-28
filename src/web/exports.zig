@@ -6,7 +6,9 @@ const Key = @import("../ui/input.zig").Key;
 
 export fn nanoui_web_frame(time: f64) u32 {
     const s = web.active orelse return 0;
-    return @intFromBool(s.frame(time));
+    const again = s.frame(time);
+    @import("interaction.zig").wipeText();
+    return @intFromBool(again);
 }
 
 /// A canvas of `w` by `h` pixels, `scale` of them a point. With `draw_scale`

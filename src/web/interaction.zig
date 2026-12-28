@@ -1,5 +1,6 @@
 //! Synchronous browser boundary. JS copies published data before returning.
 const std = @import("std");
+const secret = @import("../ui/secret.zig");
 const web = @import("web.zig");
 const hits = @import("../ui/context_hits.zig");
 const ui = @import("../ui/ui.zig");
@@ -51,6 +52,17 @@ const Focus = struct {
     backward: bool,
 };
 var text_bytes: [64 * 1024]u8 = undefined;
+var text_used: usize = 0;
+
+/// Zeroes what the page typed or pasted, once no frame still reads it: it
+/// may be a password.
+pub fn wipeText() void {
+    const s = web.active orelse return;
+    if (s.ctx.input.ops.len > 0 or s.ctx.input.chars.len > 0) return;
+    secret.wipe(text_bytes[0..text_used]);
+    secret.wipe(&s.key_text);
+    text_used = 0;
+}
 
 pub fn publish(s: *web.Surface) void {
     if (!semantics_enabled()) return;
@@ -143,6 +155,7 @@ export fn nanoui_web_text_buffer() [*]u8 {
 /// `kind`: 0 typed, 1 cut, 2 pasted.
 export fn nanoui_web_text(id: u64, len: usize, kind: u32) void {
     const s = web.active orelse return;
+    text_used = @max(text_used, @min(len, text_bytes.len));
     const f = s.ctx.focused_text orelse return;
     if (s.ctx.focus != id or f.id != id or len > text_bytes.len) return;
     if (kind == 1) {

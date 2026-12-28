@@ -6,6 +6,7 @@
 //! and a frame whose interactions changed state is built again before it is
 //! drawn, so the screen never lags the state.
 const std = @import("std");
+const secret = @import("secret.zig");
 const types = @import("types.zig");
 const Theme = @import("theme.zig").Theme;
 const text = @import("text.zig");
@@ -133,6 +134,8 @@ const Memory = struct { bytes: [48]u8 align(16), frame: u64 };
 pub const Context = struct {
     gpa: std.mem.Allocator,
     arena: std.heap.ArenaAllocator,
+    /// The frame's copies of passwords, zeroed before `arena` is reused.
+    secrets: std.ArrayList([]u8) = .empty,
     /// How much of `arena` recent frames used.
     frame_memory: @import("frame_memory.zig").FrameMemory = .{},
     /// How many shapes each canvas of the last frame drew.
@@ -362,6 +365,8 @@ pub const Context = struct {
     pub fn deinit(c: *Context) void {
         if (c.wake_trace) |trace| c.gpa.destroy(trace);
         c.input.pending_key_ups.deinit(c.gpa);
+        c.wipeSecrets();
+        c.secrets.deinit(c.gpa);
         c.arena.deinit();
         c.textures.deinit(c.gpa);
         c.gradients.deinit(c.gpa);
@@ -383,7 +388,7 @@ pub const Context = struct {
         c.focusable_ids.deinit(c.gpa);
         c.last_focusable_ids.deinit(c.gpa);
         var edits = c.edits.valueIterator();
-        while (edits.next()) |edit| edit.undo.deinit(c.gpa);
+        while (edits.next()) |edit| edit.undo.deinit(&c.gpa);
         c.edits.deinit(c.gpa);
         c.scroll_max.deinit(c.gpa);
         c.scroll_follow.deinit(c.gpa);
@@ -406,6 +411,20 @@ pub const Context = struct {
     pub fn setZoom(c: *Context, z: f32) void {
         c.access.zoom = z;
         @import("access.zig").applyZoom(c);
+    }
+
+    /// A field's text, copied for the frame. A password's copy is noted to
+    /// be zeroed, and is left empty when it cannot be.
+    pub fn frameText(c: *Context, bytes: []const u8, password: bool) []const u8 {
+        if (password) c.secrets.ensureUnusedCapacity(c.gpa, 1) catch return "";
+        const copy = c.alloc().dupe(u8, bytes) catch return if (password) "" else bytes;
+        if (password) c.secrets.appendAssumeCapacity(copy);
+        return copy;
+    }
+
+    pub fn wipeSecrets(c: *Context) void {
+        for (c.secrets.items) |copy| secret.wipe(copy);
+        c.secrets.clearRetainingCapacity();
     }
 
     pub fn alloc(c: *Context) std.mem.Allocator {

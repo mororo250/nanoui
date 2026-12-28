@@ -33,7 +33,7 @@ pub fn handle(c: *Context, b: *tf.TextBuffer, e: *EditState, opts: tf.Options, r
         return .{ .key = true };
     }
     if (sc) |x| if (x.ctrl and !x.cmd and !x.alt and x.key == 'r') {
-        for (0..count(k)) |_| km.undoStep(c.gpa, b, e, r, true);
+        for (0..count(k)) |_| km.undoStep(&c.gpa, b, e, r, true);
         reset(k);
         km.take(c);
         return .{ .key = true };
@@ -372,7 +372,7 @@ fn command(c: *Context, b: *tf.TextBuffer, e: *EditState, opts: tf.Options, r: *
             while (to < s.len and (s[to] == ' ' or s[to] == '\t')) to += 1;
             km.replace(b, e, le, to, " ", le, r);
         },
-        'u' => for (0..n) |_| km.undoStep(c.gpa, b, e, r, false),
+        'u' => for (0..n) |_| km.undoStep(&c.gpa, b, e, r, false),
         'i' => toInsert(e),
         'a' => {
             if (le > ls) e.caret = nextChar(s, at);
