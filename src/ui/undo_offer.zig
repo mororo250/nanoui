@@ -116,8 +116,8 @@ pub fn undoItemFor(c: *const Context, field: ?u64, step: UndoStep) UndoItem {
     if (field) |id| if (c.edits.get(id)) |e| {
         const h = e.undo;
         return .{ .enabled = switch (step) {
-            .undo => h.count > 0 and h.at > 0,
-            .redo => h.at + 1 < h.count,
+            .undo => h.canUndo(),
+            .redo => h.canRedo(),
         } };
     };
     const o = &c.undo_offers.last;

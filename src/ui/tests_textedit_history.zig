@@ -105,3 +105,34 @@ test "IME selection replacement crosses the old undo limit" {
     try testing.expect(t.shortcut(.{ .key = 'z', .cmd = true, .shift = true }));
     try testing.expectEqualStrings(prefix ++ committed, s.buf.text());
 }
+
+test "a multiline field holding 200 KiB undoes every step, far past twelve" {
+    var s: LargeField = .{};
+    defer s.buf.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&s, LargeField.view), .{});
+    defer t.deinit();
+    const big = try testing.allocator.alloc(u8, 200 * 1024);
+    defer testing.allocator.free(big);
+    for (big, 0..) |*ch, i| ch.* = if (i % 64 == 63) '\n' else 'x';
+    s.buf.set(big);
+    s.buf.focus();
+    t.frame();
+    for (0..30) |_| {
+        t.typeText("a");
+        t.key(.left);
+        t.key(.right);
+    }
+    try testing.expectEqual(big.len + 30, s.buf.text().len);
+    for (0..30) |_| try testing.expect(t.chooseUndo(.undo));
+    try testing.expectEqualStrings(big, s.buf.text());
+    for (0..30) |_| try testing.expect(t.chooseUndo(.redo));
+    try testing.expectEqual(big.len + 30, s.buf.text().len);
+}
+
+const LargeField = struct {
+    buf: ui.TextBuffer = .{},
+    fn view(s: *LargeField, cx: *ui.Context) void {
+        _ = ui.textField(cx, &s.buf, .{ .multiline = true, .max_lines = 5 });
+    }
+};

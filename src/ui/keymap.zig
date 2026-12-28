@@ -100,10 +100,10 @@ pub fn replace(b: *tf.TextBuffer, e: *EditState, from: usize, to: usize, s: []co
 }
 
 /// Undo or redo: the text and caret as they were.
-pub fn undoStep(b: *tf.TextBuffer, e: *EditState, r: *tf.Result, redo: bool) void {
-    const snap = (if (redo) e.undo.redo() else e.undo.undo()) orelse return;
-    _ = b.replace(0, b.text().len, snap.text());
-    moveTo(e, @min(snap.caret, b.text().len), null);
+pub fn undoStep(c: std.mem.Allocator, b: *tf.TextBuffer, e: *EditState, r: *tf.Result, redo: bool) void {
+    const change = (if (redo) e.undo.redo(c, b.text()) else e.undo.undo(c, b.text(), e.caret)) orelse return;
+    _ = b.replace(change.from, change.from + change.len, change.bytes);
+    moveTo(e, @min(change.caret, b.text().len), null);
     r.changed = true;
 }
 

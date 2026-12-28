@@ -74,8 +74,8 @@ pub fn handle(c: *Context, b: *tf.TextBuffer, e: *EditState, opts: tf.Options, r
             e.anchor = e.caret;
         },
         'g' => drop(e),
-        '/', '_' => km.undoStep(b, e, r, false),
-        '-' => if (sc.shift) km.undoStep(b, e, r, false) else return .{},
+        '/', '_' => km.undoStep(c.gpa, b, e, r, false),
+        '-' => if (sc.shift) km.undoStep(c.gpa, b, e, r, false) else return .{},
         else => return .{},
     } else switch (sc.key) {
         'b' => km.moveTo(e, km.wordStart(s, e.caret), mark),
@@ -101,8 +101,8 @@ pub fn handle(c: *Context, b: *tf.TextBuffer, e: *EditState, opts: tf.Options, r
         },
         'u', 'l', 'c' => caseWord(b, e, r, @intCast(sc.key)),
         't' => transposeWords(b, e, r),
-        '_' => km.undoStep(b, e, r, true),
-        '-' => if (sc.shift) km.undoStep(b, e, r, true) else return .{},
+        '_' => km.undoStep(c.gpa, b, e, r, true),
+        '-' => if (sc.shift) km.undoStep(c.gpa, b, e, r, true) else return .{},
         else => return .{},
     }
     km.take(c);

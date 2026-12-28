@@ -104,16 +104,16 @@ pub fn handleUndoShortcuts(c: *Context, b: *tf.TextBuffer, e: *EditState, r: *tf
     if (c.undo_op != .none) {
         const redo = c.undo_op == .redo;
         c.undo_op = .none;
-        keymap.undoStep(b, e, r, redo);
+        keymap.undoStep(c.gpa, b, e, r, redo);
         c.changed = true;
         return true;
     }
     if (c.shortcut(.{ .key = 'z', .cmd = true, .shift = true }) or c.shortcut(.{ .key = 'y', .cmd = true })) {
-        keymap.undoStep(b, e, r, true);
+        keymap.undoStep(c.gpa, b, e, r, true);
         return true;
     }
     if (c.shortcut(.{ .key = 'z', .cmd = true })) {
-        keymap.undoStep(b, e, r, false);
+        keymap.undoStep(c.gpa, b, e, r, false);
         return true;
     }
     return false;
