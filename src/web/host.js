@@ -152,6 +152,13 @@ export function createHost(canvas, options = {}) {
   function wheel(x, y, dx, dy) {
     if (!stopped && !lost) runtime.exports.nanoui_web_wheel(x, y, dx, dy);
   }
+  // A finger's scroll asks of the last frame and moves a box at once.
+  function scroller(x, y, dx, dy) {
+    return stopped || lost ? 0n : runtime.exports.nanoui_web_scroller(x, y, dx, dy);
+  }
+  function scrollBox(box, sideways, delta) {
+    return !stopped && !lost && !!runtime.exports.nanoui_web_scroll_box(box, Number(sideways), delta);
+  }
   function key(kind, code, mods, typed = 0) {
     if (stopped) return;
     if (kind === 2) {
@@ -509,7 +516,7 @@ export function createHost(canvas, options = {}) {
       if (webgl) watchContext();
       resize(...(lastResize ?? [options.width, options.height, options.scale]));
       if (canvas.getBoundingClientRect) {
-        unbindInput = bindInput(canvas, { pointer, pinch, wheel, key, resize, selection, pending: () => inputEvents.some(event => event[0] === "key" && event[1] === 0) }, {
+        unbindInput = bindInput(canvas, { pointer, pinch, wheel, scroller, scrollBox, key, resize, selection, pending: () => inputEvents.some(event => event[0] === "key" && event[1] === 0) }, {
           keyboard: options.keyboard,
           keyTargets: semantics ? [canvas, semantics.root] : [canvas],
           scale: options.scale,

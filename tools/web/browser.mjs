@@ -5,7 +5,7 @@ import { checkLongPress, checkPinchCurve } from './input_browser.mjs';
 import { checkRolesAndCursor } from './a11y_browser.mjs';
 import { checkDialog } from './dialog_browser.mjs';
 import { checkLink } from './link_browser.mjs';
-import { checkScrollFocus } from './scroll_browser.mjs';
+import { checkScrollFocus, checkTouchScroll } from './scroll_browser.mjs';
 import { checkText } from './text_browser.mjs';
 import { checkSemantics } from './semantics_browser.mjs';
 import { checkWebGL } from './webgl_browser.mjs';
@@ -212,6 +212,7 @@ try {
   await checkDialog(browser, host.url, errors);
   await checkLink(browser, host.url, errors);
   await checkScrollFocus(browser, host.url, errors);
+  await checkTouchScroll(browser, host.url, errors);
   await checkText(browser, host.url, errors);
   const closing = await context.newPage();
   closing.on('pageerror', e => errors.push(e.message));

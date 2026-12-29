@@ -244,3 +244,21 @@ test "touch scroll: axis routing, slop-free start, and 120Hz/60Hz fling decelera
     try testing.expectEqual(@as(f32, 35), t.ctx.scroll.get(s.vertical).?);
     try testing.expectEqual(@as(f32, 40), t.ctx.scroll_x.get(s.horizontal).?);
 }
+
+test "a finger takes the innermost box with room, keeps a drag at an end and leaves the rest" {
+    const sx = @import("scroll_x.zig");
+    var s: Axes = .{};
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&s, Axes.view), .{ .scale = 1 });
+    defer t.deinit();
+    const c = &t.ctx;
+    const pt: ui.Point = .{ .x = 30, .y = 20 };
+    try testing.expectEqual(s.horizontal, sx.touchScroller(c, pt, .x, -1));
+    try testing.expectEqual(s.vertical, sx.touchScroller(c, pt, .y, -1));
+    // At its start, with nothing that way: still a scroll, which moves nothing.
+    try testing.expectEqual(s.vertical, sx.touchScroller(c, pt, .y, 1));
+    try testing.expect(!sx.touchScroll(c, s.vertical, .y, 1));
+    try testing.expectEqual(@as(u64, 0), sx.touchScroller(c, .{ .x = 500, .y = 500 }, .y, -1));
+    try testing.expect(sx.touchScroll(c, s.vertical, .y, -30));
+    try testing.expectEqual(@as(f32, 30), sx.scrollOffset(c, s.vertical, .y));
+}

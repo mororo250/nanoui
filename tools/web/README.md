@@ -71,6 +71,12 @@ has one active host at a time. In a Worker,
 supply an explicit `Options.theme` for a theme other than light. The Worker does
 not receive page color-scheme changes.
 
+On the page-hosted canvas, a finger that drags over a box that scrolls moves
+it, coasting on when let go moving, and presses nothing. Every other drag is
+the pointer's: over a `wheel` box, a scrollbar's thumb or a box that occludes
+the scrollers, across the way a box scrolls, or where nothing overflows. A
+canvas in a Worker has no such scrolling.
+
 Text that no registered font can draw (CJK with the bundled DejaVu fonts,
 emoji, other scripts) falls back to the browser's own fonts: the host
 measures and draws each grapheme cluster on an `OffscreenCanvas`, and the

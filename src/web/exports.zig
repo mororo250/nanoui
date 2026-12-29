@@ -139,6 +139,24 @@ export fn nanoui_web_wheel(x: f32, y: f32, dx: f32, dy: f32) void {
     s.requestFrame();
 }
 
+const scroll_x = @import("../ui/scroll_x.zig");
+
+/// The box a finger at `x`, `y` scrolls as it sets off by `dx`, `dy`, or 0:
+/// it drags (`scroll_x.touchScroller`).
+export fn nanoui_web_scroller(x: f32, y: f32, dx: f32, dy: f32) u64 {
+    const s = web.active orelse return 0;
+    const sideways = @abs(dx) > @abs(dy);
+    return scroll_x.touchScroller(&s.ctx, .{ .x = x, .y = y }, if (sideways) .x else .y, if (sideways) dx else dy);
+}
+
+/// Moves box `id` with the finger; 0 once it is at that end.
+export fn nanoui_web_scroll_box(id: u64, sideways: u32, delta: f32) u32 {
+    const s = web.active orelse return 0;
+    if (!std.math.isFinite(delta) or !scroll_x.touchScroll(&s.ctx, id, if (sideways != 0) .x else .y, delta)) return 0;
+    s.requestFrame();
+    return 1;
+}
+
 export fn nanoui_web_theme_changed() void {
     if (web.active) |s| s.refreshTheme();
 }

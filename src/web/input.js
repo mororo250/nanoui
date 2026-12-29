@@ -21,6 +21,9 @@ export function keyCode(name) {
 // pending(), when there is one, says that a key the sink took has not reached a
 // frame yet: the DOM's focus may then be behind the view's, so Return and Space
 // on a button wait their turn as keys instead of pressing it.
+// With scroller(x, y, dx, dy), a box's handle or 0, and scrollBox(box, sideways,
+// delta), false at the box's end, a finger's drag over a box that scrolls moves
+// it and presses nothing.
 // focusAt(x, y) may name an element to focus instead of the canvas for a
 // press there. `links` holds elements with `a[href]` over the canvas: what the
 // pointer does on one is the canvas's, except what the browser does with a
@@ -95,7 +98,8 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
   }
   const coords = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   // Zig is told that a press is a finger's (bit 16 of the modifiers).
-  const touches = touchInput((kind, x, y, button = 0) => pointer(kind, x, y, button, kind === 1 ? 16 : 0), pinch);
+  const touches = touchInput((kind, x, y, button = 0) => pointer(kind, x, y, button, kind === 1 ? 16 : 0), pinch, sink);
+  listeners.push(touches.stop);
   let pressed, lastClick;
   const near = (point, x, y) => Math.hypot(x - point.x, y - point.y) <= 5;
   const linkAt = node => links?.contains(node) ? node.closest?.("a[href]") : null;
@@ -121,10 +125,13 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
       if (kind === 2 || kind === 3) linkPresses.delete(e.pointerId);
       const mods = Number(e.shiftKey) | (Number(e.ctrlKey) << 1) | (Number(e.altKey) << 2) | (Number(e.metaKey) << 3);
       const [x, y] = coords(e);
-      if (kind === 1) canvas.setPointerCapture(e.pointerId);
+      if (kind === 1) {
+        canvas.setPointerCapture(e.pointerId);
+        if (e.pointerType !== "touch") touches.stop();
+      }
       // Focus inside the gesture: iOS shows its keyboard only then. A touch
       // focuses on release so a scroll does not close the editor.
-      if (keyboard && (kind === 1 ? e.pointerType !== "touch" : kind === 2 && e.pointerType === "touch"))
+      if (keyboard && (kind === 1 ? e.pointerType !== "touch" : kind === 2 && e.pointerType === "touch" && !touches.scrolled()))
         (focusAt?.(x, y) ?? canvas).focus({ preventScroll: true });
       // A link and a field keep the long press the browser has for them.
       if (e.pointerType === "touch") touches.event(kind, e.pointerId, x, y, e.currentTarget === links || !!focusAt?.(x, y));
@@ -176,6 +183,7 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
     e.preventDefault();
   }, { passive: false });
   surface("wheel", e => {
+    touches.stop();
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
     if (e.ctrlKey && e.deltaY !== 0) {
       if (gestureScale === null && !touches.active())
@@ -208,7 +216,14 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
 // How long the browsers' own long press takes.
 const longPress = 500;
 
-function touchInput(pointer, pinch) {
+// How far a finger goes before it scrolls a box: a tap may wander that far.
+const scrollSlop = 10;
+
+function touchInput(pointer, pinch, { scroller, scrollBox }) {
+  // The box the finger is scrolling, and the frame a flung one coasts on.
+  let scrolling, fling = 0;
+  // The finger came down on a fling: it stops it, and does not tap.
+  let stopper = false;
   const contacts = new Map();
   let dragging = false;
   let multi = false;
@@ -229,14 +244,63 @@ function touchInput(pointer, pinch) {
     };
   }
 
+  function stop() {
+    const flinging = fling !== 0;
+    if (flinging) cancelAnimationFrame(fling);
+    fling = 0;
+    return flinging;
+  }
+  // UIScrollView's deceleration, as `scroll_x.stepFlingSpeed`.
+  function coast(box, sideways, speed) {
+    let last = performance.now();
+    const step = now => {
+      const dt = Math.max(0, Math.min(now - last, 50));
+      last = Math.max(last, now);
+      if (dt > 0) {
+        if (!scrollBox(box, sideways, speed * dt / 1000)) return void (fling = 0);
+        speed *= 0.998 ** dt;
+      }
+      fling = Math.abs(speed) >= 20 ? requestAnimationFrame(step) : 0;
+    };
+    fling = requestAnimationFrame(step);
+  }
+  // Starts a scroll or a drag once the finger has set off.
+  function setOff(contact) {
+    const dx = contact.x - contact.startX, dy = contact.y - contact.startY;
+    const far = Math.hypot(dx, dy);
+    if (far < dragThreshold) return;
+    const box = scroller?.(contact.startX, contact.startY, dx, dy);
+    if (!box) pointer(1, contact.startX, contact.startY);
+    else if (far < scrollSlop) return;
+    else {
+      const sideways = Math.abs(dx) > Math.abs(dy);
+      // The box does not jump by the slop.
+      const at = sideways ? contact.startX + Math.sign(dx) * scrollSlop : contact.startY + Math.sign(dy) * scrollSlop;
+      scrolling = { box, sideways, at, time: performance.now(), speed: 0 };
+    }
+    dragging = true;
+  }
+  function follow(contact) {
+    const now = performance.now();
+    const at = scrolling.sideways ? contact.x : contact.y;
+    const delta = at - scrolling.at;
+    if (now > scrolling.time) scrolling.speed = 0.8 * delta * 1000 / (now - scrolling.time) + 0.2 * scrolling.speed;
+    scrolling.at = at;
+    scrolling.time = now;
+    scrollBox(scrolling.box, scrolling.sideways, delta);
+  }
+
   function event(kind, id, x, y, native) {
     if (kind === 1) {
+      const flinging = stop();
+      if (contacts.size === 0) stopper = flinging;
       contacts.set(id, { x, y, startX: x, startY: y });
       clearTimeout(timer);
       held = false;
-      if (contacts.size === 1 && !native) timer = setTimeout(() => { held = true; }, longPress);
+      if (contacts.size === 1 && !native && !stopper) timer = setTimeout(() => { held = true; }, longPress);
       if (contacts.size >= 2) {
-        if (dragging) pointer(3, x, y);
+        if (dragging && !scrolling) pointer(3, x, y);
+        scrolling = undefined;
         multi = true;
         dragging = false;
         baseline = measure();
@@ -254,16 +318,19 @@ function touchInput(pointer, pinch) {
           pinch(next.x, next.y, next.distance / baseline.distance, next.x - baseline.x, next.y - baseline.y);
         baseline = next;
       } else {
-        if (!dragging && Math.hypot(x - contact.startX, y - contact.startY) >= dragThreshold) {
-          pointer(1, contact.startX, contact.startY);
-          dragging = true;
-        }
-        if (dragging) pointer(0, x, y);
+        if (!dragging) setOff(contact);
+        if (scrolling) follow(contact);
+        else if (dragging) pointer(0, x, y);
       }
       return;
     }
     clearTimeout(timer);
-    if (!multi) {
+    if (scrolling) {
+      // Let go moving: a fling. Held still first: none.
+      if (kind === 2 && performance.now() - scrolling.time < 80 && Math.abs(scrolling.speed) > 60)
+        coast(scrolling.box, scrolling.sideways, Math.max(-8000, Math.min(8000, scrolling.speed)));
+      scrolling = undefined;
+    } else if (!multi && (dragging || !stopper)) {
       // Nothing is released after the secondary press: it presses nothing.
       if (kind === 2 && !dragging && held) pointer(1, contact.startX, contact.startY, 2);
       else {
@@ -276,8 +343,12 @@ function touchInput(pointer, pinch) {
     if (contacts.size === 0) {
       dragging = false;
       multi = false;
+      stopper = false;
     }
   }
 
-  return { active: () => contacts.size > 0, event };
+  // Whether the lift of this finger ends a scroll or stops one: it focuses nothing.
+  const scrolled = () => !!scrolling || stopper && !dragging;
+
+  return { active: () => contacts.size > 0, event, scrolled, stop };
 }

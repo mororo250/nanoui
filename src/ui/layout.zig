@@ -257,6 +257,7 @@ pub fn arrange(c: *Context, index: u32, rect_in: types.Rect) void {
                 if (!c.node(child).style.absolute) content_w = @max(content_w, c.node(child).measured.w);
             }
         }
+        c.scroll_max.put(c.gpa, @import("scroll.zig").keyX(n.id), @max(0, content_w - inner.w)) catch {};
         // Moved by the wheel's x before the view was built (`scroll_x.zig`).
         if (c.scroll_x.getPtr(n.id)) |s| {
             s.* = std.math.clamp(s.*, 0, @max(0, content_w - inner.w));

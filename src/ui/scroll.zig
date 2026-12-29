@@ -36,9 +36,10 @@ pub const ScrollbarDrag = struct {
 /// How far a bar takes the pointer, from its box's edge.
 const bar_hit = 10;
 
-/// Where a box's horizontal bar is kept in `scrollbars`, beside its vertical. Its
-/// own inverse: the box's id from that key.
-fn keyX(id: u64) u64 {
+/// Where a box's horizontal bar is kept in `scrollbars`, beside its vertical, and
+/// how far it scrolls sideways in `scroll_max`. Its own inverse: the box's id from
+/// that key.
+pub fn keyX(id: u64) u64 {
     return id ^ 0x9e3779b97f4a7c15;
 }
 

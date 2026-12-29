@@ -93,6 +93,56 @@ pub fn pickTouchAxis(c: *const Context, start: types.Point, tx: f32, ty: f32) ?A
     return null;
 }
 
+fn touchMax(c: *const Context, id: u64, axis: Axis) f32 {
+    return c.scroll_max.get(if (axis == .x) @import("scroll.zig").keyX(id) else id) orelse 0;
+}
+
+/// The box a finger at `p` scrolls as it sets off along `axis`, the way of
+/// `delta` (the finger's): the innermost box there with room to move that
+/// way, else the innermost with anything scrolled out of sight, so a drag at
+/// a list's end presses nothing. 0: the finger drags what it is on, as over
+/// a wheel-owning box, a scrollbar's thumb or a box in front of the scrollers.
+pub fn touchScroller(c: *const Context, p: types.Point, axis: Axis, delta: f32) u64 {
+    var bars = c.scrollbars.valueIterator();
+    while (bars.next()) |g| {
+        if (!g.axis_x and p.x >= g.track_x and p.x <= g.track_x + 10 and p.y >= g.thumb_y and p.y <= g.thumb_y + g.thumb_h) return 0;
+    }
+    var overflowing: u64 = 0;
+    // The node of a box in front, whose own entries are still to come.
+    var wall: ?u32 = null;
+    var i = c.hits.items.len;
+    while (i > 0) {
+        i -= 1;
+        const h = c.hits.items[i];
+        if (!h.rect.contains(p)) continue;
+        if (wall) |index| if (h.index != index) break;
+        if (h.wheel) break;
+        if (h.occlude) {
+            wall = h.index;
+            continue;
+        }
+        if (!(if (axis == .x) h.scroll_x else h.scroll)) continue;
+        const max = touchMax(c, h.id, axis);
+        if (max <= 0) continue;
+        const offset = scrollOffset(c, h.id, axis);
+        if (if (delta < 0) offset < max else offset > 0) return h.id;
+        if (overflowing == 0) overflowing = h.id;
+    }
+    return overflowing;
+}
+
+/// Moves box `id` with a finger that went `delta` points along `axis`. False
+/// once it is at that end.
+pub fn touchScroll(c: *Context, id: u64, axis: Axis, delta: f32) bool {
+    const max = touchMax(c, id, axis);
+    const offset = scrollOffset(c, id, axis);
+    const next = std.math.clamp(offset - delta, 0, max);
+    if (next == offset) return false;
+    setScroll(c, id, axis, next);
+    c.changed = true;
+    return true;
+}
+
 /// Scrolls the box under `at` along `axis` by `delta` points (the finger's way).
 pub fn applyTouchDelta(c: *Context, at: types.Point, axis: Axis, delta: f32) void {
     const prev = c.input.mouse;
