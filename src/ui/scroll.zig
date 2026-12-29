@@ -13,6 +13,9 @@ const salt_overscroll: u32 = 0x6f76_7363;
 const salt_bar_flash: u32 = 0x6261_7200;
 const salt_bar_width: u32 = 0x6261_7277;
 
+/// A bar as painted. A horizontal one (`axis_x`) is kept under `keyX` of its
+/// box, and reads the other way round: `track_h`, `thumb_y` and `thumb_h` are
+/// its track's and thumb's lengths and start along x.
 pub const ScrollbarGeom = struct {
     track_x: f32,
     track_y: f32,
@@ -20,12 +23,24 @@ pub const ScrollbarGeom = struct {
     thumb_y: f32,
     thumb_h: f32,
     max_scroll: f32,
+    axis_x: bool = false,
 };
 
 pub const ScrollbarDrag = struct {
     id: u64,
+    /// Where on the thumb the pointer holds it, along its axis.
     grab_dy: f32,
+    axis_x: bool = false,
 };
+
+/// How far a bar takes the pointer, from its box's edge.
+const bar_hit = 10;
+
+/// Where a box's horizontal bar is kept in `scrollbars`, beside its vertical. Its
+/// own inverse: the box's id from that key.
+fn keyX(id: u64) u64 {
+    return id ^ 0x9e3779b97f4a7c15;
+}
 
 pub fn isHolding(c: *const Context) bool {
     return c.scroll_holding or (c.input.precise and (c.input.scroll_phase == .began or c.input.scroll_phase == .changed));
@@ -194,48 +209,65 @@ pub fn arrangeScrollY(c: *Context, n: *const ctx_mod.Node, inner_main: f32, used
     return scroll_y;
 }
 
-fn scrubTo(c: *Context, id: u64, g: ScrollbarGeom, thumb_top: f32) void {
+fn scrubTo(c: *Context, id: u64, g: ScrollbarGeom, thumb_start: f32) void {
     const travel = @max(1.0, g.track_h - g.thumb_h);
-    const t = std.math.clamp((thumb_top - g.track_y) / travel, 0, 1);
-    c.scroll.put(c.gpa, id, t * g.max_scroll) catch {};
+    const t = std.math.clamp((thumb_start - if (g.axis_x) g.track_x else g.track_y) / travel, 0, 1);
+    const offsets = if (g.axis_x) &c.scroll_x else &c.scroll;
+    offsets.put(c.gpa, id, t * g.max_scroll) catch {};
     c.changed = true;
 }
 
 pub fn tryPressScrollbar(c: *Context) bool {
     if (c.input.button != .left or (@import("keys.zig").mac and c.input.ctrl)) return false;
     const m = c.input.mouse;
-    // The bar is drawn over the box's right edge and has no hit box of its own,
+    // A finger's press stays the box's: it scrolls by dragging the content.
+    const touch = c.input.touch or c.selection.touch;
+    // The bar is drawn over the box's edge and has no hit box of its own,
     // so whatever is under the pointer there belongs to a row or to nothing:
     // the pointer being on the track decides, not `hot`. Of the tracks under it
     // the innermost wins, so a list inside a page scrolls itself, not the page.
-    //
-    // The exception is a control that reaches the edge: a button flush against
-    // the scroll box's right side is under the track, and the press is the
-    // button's. Without this the 10 points of track swallow it and the button
-    // never fires.
-    if (c.hot_index != none and c.hot_index < c.nodes.items.len) {
-        const hot = c.node(c.hot_index);
-        if (hot.interactive or hot.style.occlude) return false;
-    }
     var found: ?struct { id: u64, g: ScrollbarGeom } = null;
     var it = c.scrollbars.iterator();
     while (it.next()) |e| {
         const g = e.value_ptr.*;
-        if (m.x >= g.track_x and m.x <= g.track_x + 10 and m.y >= g.track_y and m.y <= g.track_y + g.track_h) {
+        if (g.axis_x) continue;
+        if (m.x >= g.track_x and m.x <= g.track_x + bar_hit and m.y >= g.track_y and m.y <= g.track_y + g.track_h) {
             if (found == null or g.track_h < found.?.g.track_h) found = .{ .id = e.key_ptr.*, .g = g };
         }
     }
-    const f = found orelse return false;
-    if (m.y >= f.g.thumb_y and m.y <= f.g.thumb_y + f.g.thumb_h) {
-        c.scrollbar_drag = .{ .id = f.id, .grab_dy = m.y - f.g.thumb_y };
-    } else {
-        // A press on the track moves the thumb to the pointer, then drags.
-        const grab = f.g.thumb_h * 0.5;
-        c.scrollbar_drag = .{ .id = f.id, .grab_dy = grab };
-        scrubTo(c, f.id, f.g, m.y - grab);
+    if (found == null and !touch) {
+        it = c.scrollbars.iterator();
+        while (it.next()) |e| {
+            const g = e.value_ptr.*;
+            if (!g.axis_x) continue;
+            if (m.x >= g.track_x and m.x <= g.track_x + g.track_h and m.y >= g.track_y and m.y <= g.track_y + bar_hit) {
+                if (found == null or g.track_h < found.?.g.track_h) found = .{ .id = keyX(e.key_ptr.*), .g = g };
+            }
+        }
     }
+    const f = found orelse return false;
+    // The exception is a control that reaches the edge: a button flush against
+    // the scroll box's right side is under the track, and the press is the
+    // button's. Without this the 10 points of track swallow it and the button
+    // never fires. The scrolling box itself is no such control: its own bar is
+    // drawn over it.
+    if (c.hot_index != none and c.hot_index < c.nodes.items.len) {
+        const hot = c.node(c.hot_index);
+        if ((hot.interactive or hot.style.occlude) and (touch or hot.id != f.id)) return false;
+    }
+    const at = if (f.g.axis_x) m.x else m.y;
+    var grab = at - f.g.thumb_y;
+    if (grab < 0 or grab > f.g.thumb_h) {
+        // A press on the track moves the thumb to the pointer, then drags.
+        grab = f.g.thumb_h * 0.5;
+        scrubTo(c, f.id, f.g, at - grab);
+    }
+    c.scrollbar_drag = .{ .id = f.id, .grab_dy = grab, .axis_x = f.g.axis_x };
     c.hot = 0;
     c.active = 0;
+    // Nor is the box hovered: a text field would take the press for its text.
+    c.hot_index = none;
+    c.hot_path.clearRetainingCapacity();
     return true;
 }
 
@@ -245,8 +277,8 @@ pub fn updateScrollbarDrag(c: *Context) void {
         return;
     }
     const d = c.scrollbar_drag orelse return;
-    const g = c.scrollbars.get(d.id) orelse return;
-    scrubTo(c, d.id, g, c.input.mouse.y - d.grab_dy);
+    const g = c.scrollbars.get(if (d.axis_x) keyX(d.id) else d.id) orelse return;
+    scrubTo(c, d.id, g, (if (d.axis_x) c.input.mouse.x else c.input.mouse.y) - d.grab_dy);
 }
 
 pub fn paintScrollbars(c: *Context, out: *std.ArrayList(metal.Instance), n: ctx_mod.Node, visible: types.Rect, opacity: f32) void {
@@ -376,6 +408,16 @@ fn paintScrollbarX(c: *Context, out: *std.ArrayList(metal.Instance), n: ctx_mod.
     const bar_w = @max(24, view_w * view_w / content_w);
     const t = offset / (content_w - view_w);
     const x = n.rect.x + (view_w - bar_w) * std.math.clamp(t, 0, 1);
+    if (opacity <= 0) return;
+    c.scrollbars.put(c.gpa, keyX(n.id), .{
+        .track_x = n.rect.x,
+        .track_y = n.rect.y + n.rect.h - bar_hit,
+        .track_h = view_w,
+        .thumb_y = x,
+        .thumb_h = bar_w,
+        .max_scroll = content_w - view_w,
+        .axis_x = true,
+    }) catch {};
     out.append(c.gpa, .{
         .rect = .{ x + 2, n.rect.y + n.rect.h - 7, bar_w - 4, 4 },
         .color = metal.color4(c.theme.muted.alpha(0.5 * opacity)),

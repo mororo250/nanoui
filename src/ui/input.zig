@@ -394,6 +394,9 @@ pub const Input = struct {
     scroll_phase: ScrollPhase = .none,
     /// The wheel's deltas are a trackpad's points, not a mouse's lines.
     precise: bool = false,
+    /// The press is a finger's, where the host can't say so with
+    /// `selection.touch` (a browser).
+    touch: bool = false,
     /// The modifier keys alone changed in this event.
     mods_changed: bool = false,
     /// Where a drag from another app (links, files, text) is over the view.

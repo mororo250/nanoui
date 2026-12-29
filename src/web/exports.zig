@@ -39,6 +39,7 @@ export fn nanoui_web_pointer(kind: u32, x: f32, y: f32, button: u32, mods: u32, 
             else => .left,
         };
         c.input.click_count = @intCast(std.math.clamp(clicks, 1, 3));
+        c.input.touch = mods & 16 != 0;
         if (button == 2) c.secondaryDown() else c.pointerDown();
     } else if (kind == 2) c.pointerUp() else if (kind == 3) {
         c.input.down = false;

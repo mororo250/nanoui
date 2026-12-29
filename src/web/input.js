@@ -88,7 +88,8 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
     });
   }
   const coords = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
-  const touches = touchInput(pointer, pinch);
+  // Zig is told that a press is a finger's (bit 16 of the modifiers).
+  const touches = touchInput((kind, x, y) => pointer(kind, x, y, 0, kind === 1 ? 16 : 0), pinch);
   let pressed, lastClick;
   const near = (point, x, y) => Math.hypot(x - point.x, y - point.y) <= 5;
   const touchAction = canvas.style.touchAction;
