@@ -1,7 +1,7 @@
 // DOM projection of the current Zig frame. The canvas owns layout and paint.
 const button = new Set(["combobox", "button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "menu_item", "menu_item_checkbox", "menu_item_radio", "link"]);
-const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", menu_item_checkbox: "menuitemcheckbox", menu_item_radio: "menuitemradio", dialog: "dialog", status: "status", alert: "alert", combobox: "combobox" };
-const containers = new Set(["list", "listbox", "menu", "dialog"]);
+const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", menu_item_checkbox: "menuitemcheckbox", menu_item_radio: "menuitemradio", dialog: "dialog", status: "status", alert: "alert", combobox: "combobox", complementary: "complementary" };
+const containers = new Set(["list", "listbox", "menu", "dialog", "complementary"]);
 const liveRegions = new Set(["status", "alert"]);
 // Whether an item is to be a real link: a link or a menu item with an address
 // that leads to a page. Not to a script (`javascript:`, `data:`), as the
@@ -291,7 +291,11 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
         previous.set(parent, node);
         node.box = item.rect;
         place(node, item.rect, at);
-        if (isEditor(node)) mirror(node, item, snapshot.focus);
+        if (isEditor(node)) {
+          mirror(node, item, snapshot.focus);
+          if (!item.placeholder) node.removeAttribute("placeholder");
+          else if (node.placeholder !== item.placeholder) node.placeholder = item.placeholder;
+        }
         if (tag === "a") {
           if (node.getAttribute("href") !== item.href) node.setAttribute("href", item.href);
           // Under a popup, the pointer is the popup's: it goes to the canvas.

@@ -75,6 +75,32 @@ async function checkPopups(page) {
   assert.deepEqual(said, [['button', 'menu'], [null, null], ['combobox', 'listbox']]);
 }
 
+// A landmark holds its contents, and an empty or full field says its
+// placeholder until it has none.
+async function checkLandmark(page) {
+  const said = await page.evaluate(async () => {
+    const { createSemantics } = await import('./semantics.js');
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const layer = createSemantics(canvas, () => {}, undefined, () => 1n);
+    const rect = { x: 0, y: 0, w: 8, h: 8 };
+    const publish = placeholder => {
+      layer.publish(JSON.stringify({ items: [
+        { id: '1', role: 'complementary', label: 'Inspector', enabled: true, rect },
+        { id: '2', role: 'text_field', label: 'Name', placeholder, container: '1', enabled: true, rect },
+      ] }));
+      const aside = layer.root.querySelector('[role=complementary]');
+      const field = layer.root.querySelector('textarea');
+      return [aside.getAttribute('aria-label'), field.parentNode === aside, field.getAttribute('placeholder')];
+    };
+    const states = ['Add', ''].map(publish);
+    layer.destroy();
+    canvas.remove();
+    return states;
+  });
+  assert.deepEqual(said, [['Inspector', true, 'Add'], ['Inspector', true, null]]);
+}
+
 export async function checkSemantics(browser, url, errors) {
   {
     const context = await browser.newContext({ viewport: { width: 960, height: 960 } });
@@ -120,6 +146,7 @@ export async function checkSemantics(browser, url, errors) {
     await checkAccents(context, page);
     await checkPlacement(page);
     await checkPopups(page);
+    await checkLandmark(page);
     await password.focus();
     await page.keyboard.type('s3cr3t');
     const copied = await page.evaluate(() => {

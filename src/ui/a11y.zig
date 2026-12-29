@@ -27,6 +27,7 @@ pub const Payload = struct {
     value: []u8 = &.{},
     progress_percent: ?u8 = null,
     hint: []u8 = &.{},
+    placeholder: []u8 = &.{},
     rect: types.Rect = .{},
     selected: bool = false,
     enabled: bool = true,
@@ -57,6 +58,7 @@ pub const Payload = struct {
         swap(gpa, &p.label, e.label);
         swap(gpa, &p.value, e.value);
         swap(gpa, &p.hint, e.hint);
+        swap(gpa, &p.placeholder, e.placeholder);
     }
 
     fn swap(gpa: std.mem.Allocator, old: *[]u8, new: []const u8) void {
@@ -77,6 +79,7 @@ pub const Payload = struct {
         gpa.free(p.label);
         gpa.free(p.value);
         gpa.free(p.hint);
+        gpa.free(p.placeholder);
     }
 };
 
@@ -137,6 +140,7 @@ fn elementClass() objc.Class {
             .{ .name = "accessibilityValue", .imp = &elemValue, .types = "@@:" },
             .{ .name = "accessibilityValueDescription", .imp = &elemValueDescription, .types = "@@:" },
             .{ .name = "accessibilityHelp", .imp = &elemHelp, .types = "@@:" },
+            .{ .name = "accessibilityPlaceholderValue", .imp = &elemPlaceholder, .types = "@@:" },
             .{ .name = "accessibilityFrame", .imp = &elemFrame, .types = "{CGRect={CGPoint=dd}{CGSize=dd}}@:" },
             .{ .name = "accessibilityPerformPress", .imp = &elemPress, .types = "c@:" },
             .{ .name = "accessibilityPerformIncrement", .imp = &elemIncrement, .types = "c@:" },
@@ -447,7 +451,7 @@ pub fn roleName(role: access.Role, header: bool) []const u8 {
         .menu => "AXMenu",
         .combobox => "AXComboBox",
         .menu_item, .menu_item_checkbox, .menu_item_radio => "AXMenuItem",
-        .dialog => "AXGroup",
+        .dialog, .complementary => "AXGroup",
         .status, .alert => "AXStaticText",
     };
 }
@@ -462,6 +466,7 @@ fn elemSubrole(obj: objc.Object, _: objc.SEL) callconv(.c) ?objc.Object {
     return switch (p.role) {
         .switch_toggle => objc.nsString("AXSwitch"),
         .tab => objc.nsString("AXTabButton"),
+        .complementary => objc.nsString("AXLandmarkComplementary"),
         else => null,
     };
 }
@@ -493,6 +498,11 @@ fn elemValueDescription(obj: objc.Object, _: objc.SEL) callconv(.c) ?objc.Object
 fn elemHelp(obj: objc.Object, _: objc.SEL) callconv(.c) ?objc.Object {
     const p = payloadOf(obj) orelse return null;
     return if (p.hint.len > 0) objc.nsString(p.hint) else null;
+}
+
+fn elemPlaceholder(obj: objc.Object, _: objc.SEL) callconv(.c) ?objc.Object {
+    const p = payloadOf(obj) orelse return null;
+    return if (p.placeholder.len > 0) objc.nsString(p.placeholder) else null;
 }
 
 /// Its visible part, in screen coordinates.

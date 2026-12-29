@@ -39,6 +39,7 @@ const Item = struct {
     value: []const u8,
     /// What describes the element.
     hint: []const u8,
+    placeholder: []const u8,
 };
 const Focus = struct {
     id: u64,
@@ -101,6 +102,7 @@ pub fn publish(s: *web.Surface) void {
         .search = el.search,
         .value = if (!el.password and (el.role == .combobox or el.role == .text_field)) el.value else "",
         .hint = el.hint,
+        .placeholder = el.placeholder,
     };
     s.files.discardStale(s.gpa);
     const focused: ?Focus = if (s.ctx.focused_text) |f| blk: {

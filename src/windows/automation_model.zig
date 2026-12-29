@@ -57,6 +57,8 @@ pub const PropertyId = struct {
     pub const is_text_pattern2_available: i32 = 30119;
     pub const position_in_set: i32 = 30152;
     pub const size_of_set: i32 = 30153;
+    pub const landmark_type: i32 = 30157;
+    pub const localized_landmark_type: i32 = 30158;
 };
 
 /// Text attribute ids (`UIA_*AttributeId`) a text range answers.
@@ -203,8 +205,17 @@ pub fn controlType(role: access.Role) i32 {
         .combobox => ControlType.combobox,
         .menu_item, .menu_item_checkbox, .menu_item_radio => ControlType.menu_item,
         .splitter => ControlType.thumb,
-        .group, .popover, .dialog => ControlType.group,
+        .group, .popover, .dialog, .complementary => ControlType.group,
     };
+}
+
+/// UIA's custom landmark, named by its localized type (as Chromium's `aside`).
+pub const custom_landmark: i32 = 80000;
+
+/// UIA has no placeholder: the help text says it where nothing else does.
+pub fn helpText(e: access.Element) []const u8 {
+    if (e.hint.len > 0) return e.hint;
+    return if (std.mem.eql(u8, e.placeholder, e.label)) "" else e.placeholder;
 }
 
 pub fn isContentElement(role: access.Role) bool {
@@ -437,6 +448,13 @@ test "UIA model maps full control set, patterns, password redaction, and hierarc
 
     try testing.expectEqualStrings("", valueText(tree[1]));
     try testing.expect(!isValueReadOnly(tree[1]));
+
+    // A placeholder helps only where the name does not already say it.
+    var hinted = tree[0];
+    hinted.placeholder = "Query";
+    try testing.expectEqualStrings("", helpText(hinted));
+    hinted.placeholder = "Type here";
+    try testing.expectEqualStrings("Type here", helpText(hinted));
 
     try testing.expectEqual(ControlType.checkbox, controlType(tree[2].role));
     try testing.expect(supportsPattern(tree[2], PatternId.toggle));

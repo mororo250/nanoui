@@ -362,9 +362,18 @@ pub fn property(interface: *Interface, id: i32, out: *Variant) callconv(.winapi)
         P.is_control_element => out.* = .boolean(true),
         P.is_content_element => out.* = .boolean(model.isContentElement(item.role)),
         P.is_password => out.* = .boolean(item.password),
-        P.help_text => if (item.hint.len > 0) {
+        P.landmark_type => if (item.role == .complementary) {
+            out.* = .integer(model.custom_landmark);
+        },
+        P.localized_landmark_type => if (item.role == .complementary) {
             var ptr: ?*anyopaque = null;
-            const hr = allocBstr(items.arena.allocator(), item.hint, &ptr);
+            const hr = allocBstr(items.arena.allocator(), "complementary", &ptr);
+            if (hr != ok) return hr;
+            out.* = Variant.bstr(ptr);
+        },
+        P.help_text => if (model.helpText(item).len > 0) {
+            var ptr: ?*anyopaque = null;
+            const hr = allocBstr(items.arena.allocator(), model.helpText(item), &ptr);
             if (hr != ok) return hr;
             out.* = Variant.bstr(ptr);
         },

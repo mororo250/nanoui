@@ -8,6 +8,9 @@ const ui = @import("../ui/ui.zig");
 pub fn valueOf(e: access.Element) []const u8 {
     if (e.password) return "";
     if (e.value.len > 0) return e.value;
+    // As UITextField, an empty field gives its placeholder, unless that is
+    // already its name.
+    if (!std.mem.eql(u8, e.placeholder, e.label) and e.placeholder.len > 0) return e.placeholder;
     return switch (e.role) {
         .switch_toggle => if (e.selected) "on" else "off",
         .checkbox, .menu_item_checkbox => if (e.selected) "checked" else "not checked",

@@ -207,7 +207,8 @@ pub fn elements(s: *Surface) ?objc.Object {
         p.role = e.role;
         update(el, e);
         const listbox = e.role == .listbox;
-        objc.msg(void, el, "setIsAccessibilityElement:", .{if (listbox) objc.NO else objc.YES});
+        // A landmark covers its contents: as an element it would hide them.
+        objc.msg(void, el, "setIsAccessibilityElement:", .{if (listbox or e.role == .complementary) objc.NO else objc.YES});
         objc.msg(void, el, "setAccessibilityContainerType:", .{if (listbox) container_list else container_none});
         if (listbox) boxes.put(st.arena.allocator(), e.id, objc.msg(objc.Object, objc.class("NSMutableArray"), "array", .{})) catch {};
         const kids = if (e.container != 0) boxes.get(e.container) else null;
@@ -256,7 +257,7 @@ pub fn traitsOf(e: access.Element) u64 {
         .static_text, .progress_indicator, .status, .alert => UIAccessibilityTraitStaticText,
         .image => UIAccessibilityTraitImage,
         .slider, .splitter => UIAccessibilityTraitAdjustable,
-        .text_field, .group, .list, .row, .listbox, .option, .menu, .dialog => 0,
+        .text_field, .group, .list, .row, .listbox, .option, .menu, .dialog, .complementary => 0,
     };
     if (e.adjustable) t |= UIAccessibilityTraitAdjustable;
     if (e.header) t |= UIAccessibilityTraitHeader;
