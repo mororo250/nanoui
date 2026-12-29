@@ -280,6 +280,8 @@ pub const tooltip = @import("tooltip.zig").tooltip;
 pub const tooltipWith = @import("tooltip.zig").tooltipWith;
 pub const list = @import("list.zig").list;
 pub const ListOptions = @import("list.zig").Options;
+pub const ListRowKey = @import("list.zig").RowKey;
+pub const listFocused = @import("list.zig").focused;
 pub const ListRows = @import("list.zig").Rows;
 pub const Tester = @import("tester.zig").Tester;
 pub const TesterOptions = @import("tester.zig").Options;
@@ -554,6 +556,7 @@ test {
     _ = @import("tests_textedit_history.zig");
     _ = @import("tests_secret.zig");
     _ = @import("tests_textfield_nowrap.zig");
+    _ = @import("tests_list_focus.zig");
     _ = @import("undo_offer.zig");
     _ = @import("tests_undo_offer.zig");
     _ = @import("tests_field.zig");

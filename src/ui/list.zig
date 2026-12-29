@@ -9,6 +9,10 @@
 //!         ui.text(c, items[i].name, .{});
 //!     }
 //!     rows.end();
+//!
+//! The row with the keyboard is built also out of view, with its two
+//! neighbours, so Return, Space, Tab and the host's focus work there as in
+//! view. A row no longer in the list lets the keyboard go.
 const std = @import("std");
 const types = @import("types.zig");
 const ctx_mod = @import("context.zig");
@@ -25,30 +29,105 @@ pub const Options = struct {
     overscan: usize = 4,
     /// Scrolls the list to this offset (points) in this frame.
     scroll_to: ?f32 = null,
+    /// What each row is, for a list whose rows come, go or move: rows are
+    /// keyed by it, and the keyboard stays with its row. Without, a row is
+    /// its place.
+    row_key: ?RowKey = null,
 };
+
+/// `of(ctx, i)` is what row `i` is (a hash of its id).
+pub const RowKey = struct { ctx: *const anyopaque, of: *const fn (*const anyopaque, usize) u64 };
+
+/// The row that had the keyboard when the list was last built.
+pub const Held = struct {
+    row: usize,
+    key: u64,
+    /// The box in the row that had it.
+    box: u64,
+};
+
+/// The rows from `first` to before `last`.
+const Range = struct { first: usize = 0, last: usize = 0 };
+
+fn keyOf(opts: Options, i: usize) u64 {
+    const k = opts.row_key orelse return i;
+    return k.of(k.ctx, i);
+}
+
+fn find(opts: Options, held: Held) ?usize {
+    if (held.row < opts.count and keyOf(opts, held.row) == held.key) return held.row;
+    if (opts.row_key != null) for (0..opts.count) |i| if (keyOf(opts, i) == held.key) return i;
+    return null;
+}
+
+/// The row with the keyboard, before the list is built (for a view's own
+/// arrow keys, and `scroll_to`): call it where `list` is about to be called.
+pub fn focused(c: *Context, opts: Options) ?usize {
+    const held = c.list_focus.get(c.peekId(null)) orelse return null;
+    return if (c.focus == held.box) find(opts, held) else null;
+}
 
 pub const Rows = struct {
     c: *Context,
     opts: Options,
-    next_index: usize,
-    last: usize,
+    id: u64,
+    /// The list's box, to describe or style.
+    box: u32,
+    /// The rows in view and those kept for the keyboard, the earlier first.
+    ranges: [2]Range,
+    range: usize = 0,
+    /// The first row neither built nor stood for by a spacer.
+    at: usize = 0,
+    /// The row being built and its first box.
+    row: ?struct { index: usize, from: usize } = null,
+    /// The row found to have the keyboard, and the box in it that has it
+    /// (0: none, so far).
+    held: ?Held = null,
+    focus_id: u64 = 0,
 
-    /// The index of the next row to build, or null when the view is full.
+    /// The index of the next row to build, or null when there is none.
     pub fn next(r: *Rows) ?usize {
-        if (r.next_index >= r.last) return null;
-        const i = r.next_index;
-        r.next_index += 1;
-        // Rows keep their identity (hover, animations) as the list scrolls.
-        r.c.next_key_int = i;
-        return i;
+        r.look();
+        while (r.range < r.ranges.len) : (r.range += 1) {
+            const range = r.ranges[r.range];
+            const i = @max(range.first, r.at);
+            if (i >= range.last) continue;
+            if (i > r.at) r.space(if (r.at == 0) "list-before" else "list-between", i - r.at);
+            r.at = i + 1;
+            r.row = .{ .index = i, .from = r.c.nodes.items.len };
+            // Rows keep their identity (hover, animations) as the list scrolls.
+            r.c.next_key_int = keyOf(r.opts, i);
+            return i;
+        }
+        return null;
     }
 
-    /// Closes the list: the room of the rows after the view, then the box.
-    pub fn end(r: *Rows) void {
+    /// Whether the row just built has the keyboard.
+    fn look(r: *Rows) void {
+        const row = r.row orelse return;
+        r.row = null;
+        if (r.c.focus == 0) return;
+        for (r.c.nodes.items[row.from..]) |n| if (n.id == r.c.focus) {
+            r.held = .{ .row = row.index, .key = keyOf(r.opts, row.index), .box = n.id };
+            r.focus_id = n.id;
+            return;
+        };
+    }
+
+    /// The room of `count` rows that are not built.
+    fn space(r: *Rows, name: []const u8, count: usize) void {
         const pitch = r.opts.row_height + r.opts.gap;
-        const after = r.opts.count - r.last;
-        if (after > 0) _ = r.c.leaf(.{ .height = .{ .px = pitch * @as(f32, @floatFromInt(after)) - r.opts.gap } }, .none, "list-after");
+        _ = r.c.leaf(.{ .height = .{ .px = pitch * @as(f32, @floatFromInt(count)) - r.opts.gap } }, .none, name);
+    }
+
+    /// Closes the list: the room of the rows after the last built, then the box.
+    pub fn end(r: *Rows) void {
+        r.look();
+        if (r.opts.count > r.at) r.space("list-after", r.opts.count - r.at);
         r.c.end();
+        if (r.held) |held| {
+            r.c.list_focus.put(r.c.gpa, r.id, held) catch {};
+        } else _ = r.c.list_focus.remove(r.id);
     }
 };
 
@@ -77,9 +156,19 @@ pub fn list(c: *Context, opts: Options) Rows {
     const visible: usize = @intFromFloat(@ceil(view_h / pitch) + 1);
     const first = first_visible -| opts.overscan;
     const last = @min(opts.count, first_visible + visible + opts.overscan);
-    if (first > 0) _ = c.leaf(.{ .height = .{ .px = pitch * @as(f32, @floatFromInt(first)) - opts.gap } }, .none, "list-before");
     // The spacers stand for rows and their gaps: the gap between them and
     // the first row built is the column's own.
     c.node(i).style.gap = opts.gap;
-    return .{ .c = c, .opts = opts, .next_index = @min(first, last), .last = last };
+    var near: Range = .{ .first = @min(first, last), .last = last };
+    var kept: Range = .{};
+    if (c.list_focus.get(id)) |held| {
+        if (find(opts, held)) |row| {
+            kept = .{ .first = row -| 1, .last = @min(opts.count, row + 2) };
+        } else if (c.focus == held.box) {
+            c.focus = 0;
+            c.changed = true;
+        }
+    }
+    if (kept.first < near.first) std.mem.swap(Range, &near, &kept);
+    return .{ .c = c, .opts = opts, .id = id, .box = i, .ranges = .{ near, kept } };
 }

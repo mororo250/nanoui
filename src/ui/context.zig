@@ -351,6 +351,8 @@ pub const Context = struct {
     revealed_focus: u64 = 0,
     /// Horizontal offsets of `scroll_x` boxes, by id.
     scroll_x: std.AutoHashMapUnmanaged(u64, f32) = .empty,
+    /// The row of each `ui.list` with the keyboard, by the list's id.
+    list_focus: std.AutoHashMapUnmanaged(u64, @import("list.zig").Held) = .empty,
     truncates: std.AutoHashMapUnmanaged(u64, text.Cut) = .empty,
     text_warmed: bool = false,
     /// Spin or pulse in this frame: it moves with the clock (`next_frame.zig`).
@@ -399,6 +401,7 @@ pub const Context = struct {
         c.selection.deinit(c.gpa);
         c.motion.deinit(c.gpa);
         c.scroll_x.deinit(c.gpa);
+        c.list_focus.deinit(c.gpa);
         c.helps.deinit(c.gpa);
         c.drop_targets.deinit(c.gpa);
         c.truncates.deinit(c.gpa);
