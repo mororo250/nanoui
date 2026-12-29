@@ -31,9 +31,9 @@ export async function checkPinchCurve(browser, url, errors) {
   await context.close();
 }
 
-// A finger held still for 500 ms is the secondary button's press: not before,
-// not once it has moved or met a second finger, and not on a field or a link,
-// whose long press is the browser's. Its release presses nothing.
+// A finger that lifts after 500 ms held still is the secondary button's press:
+// not sooner, not once it has dragged or met a second finger, and not on a field
+// or a link, whose long press is the browser's. A drag after a rest still drags.
 export async function checkLongPress(browser, url, errors) {
   const context = await browser.newContext({ viewport: { width: 400, height: 300 }, hasTouch: true });
   const page = await context.newPage();
@@ -62,22 +62,20 @@ export async function checkLongPress(browser, url, errors) {
   const menu = [1, 50, 60, 2];
 
   await touch('touchStart', [50, 60]);
-  await page.clock.runFor(499);
-  assert.deepEqual(await taken(), [], 'held for less than 500 ms');
-  await page.clock.runFor(1);
-  assert.deepEqual(await taken(), [menu], 'held for 500 ms');
-  // Nor does the finger drag once it has been held.
-  await touch('touchMove', [90, 60]);
-  await touch('touchEnd');
   await page.clock.runFor(1000);
-  assert.deepEqual(await taken(), [], 'after a long press');
+  assert.deepEqual(await taken(), [], 'while the finger is held');
+  await touch('touchEnd');
+  assert.deepEqual(await taken(), [menu], 'a long press lifted');
 
-  // The next finger taps as ever; a tap is over before the time.
+  // The next finger taps as ever, to the last moment before the time.
   await touch('touchStart', [50, 60]);
-  await page.clock.runFor(100);
+  await page.clock.runFor(499);
   await touch('touchEnd');
-  await page.clock.runFor(1000);
   assert.deepEqual(await taken(), [[1, 50, 60, 0], [2, 50, 60, 0]], 'a tap');
+  await touch('touchStart', [50, 60]);
+  await page.clock.runFor(500);
+  await touch('touchEnd');
+  assert.deepEqual(await taken(), [menu], 'held for 500 ms');
 
   // Less than a drag's 5 px is a finger held still.
   await touch('touchStart', [50, 60]);
@@ -86,11 +84,16 @@ export async function checkLongPress(browser, url, errors) {
   await touch('touchEnd');
   assert.deepEqual(await taken(), [menu], 'a finger that shakes');
 
-  await touch('touchStart', [50, 60]);
-  await touch('touchMove', [56, 60]);
-  await page.clock.runFor(1000);
-  await touch('touchEnd');
-  assert.deepEqual(await taken(), [[1, 50, 60, 0], [0, 56, 60, 0], [2, 56, 60, 0]], 'a drag');
+  for (const rest of [0, 1000]) {
+    await touch('touchStart', [50, 60]);
+    await page.clock.runFor(rest);
+    await touch('touchMove', [90, 60]);
+    await page.clock.runFor(1000);
+    // Even back where it began, a finger that has dragged asks for nothing.
+    await touch('touchMove', [50, 60]);
+    await touch('touchEnd');
+    assert.deepEqual(await taken(), [[1, 50, 60, 0], [0, 90, 60, 0], [0, 50, 60, 0], [2, 50, 60, 0]], `a drag after ${rest} ms`);
+  }
 
   await touch('touchStart', [50, 60]);
   await touch('touchStart', [50, 60], [150, 60, 2]);
@@ -100,22 +103,24 @@ export async function checkLongPress(browser, url, errors) {
   const pinched = await taken();
   assert.ok(pinched.length > 0 && pinched.every(e => e === 'pinch'), `a pinch: ${JSON.stringify(pinched)}`);
 
+  // A second finger after the time, too, takes the menu away.
   await touch('touchStart', [50, 60]);
-  await touch('touchCancel');
   await page.clock.runFor(1000);
+  await touch('touchStart', [50, 60], [150, 60, 2]);
+  await touch('touchEnd');
+  assert.deepEqual(await taken(), [], 'a second finger after a rest');
+
+  await touch('touchStart', [50, 60]);
+  await page.clock.runFor(1000);
+  await touch('touchCancel');
   assert.deepEqual(await taken(), [], 'a cancelled press');
 
+  // Their lift is the tap it always was.
   for (const [name, x, y] of [['a field', 50, 220], ['a link', 350, 50]]) {
     await touch('touchStart', [x, y]);
     await page.clock.runFor(1000);
-    assert.deepEqual(await taken(), [], `a long press on ${name}`);
-    await touch('touchCancel');
-    await taken();
+    await touch('touchEnd');
+    assert.deepEqual(await taken(), [[1, x, y, 0], [2, x, y, 0]], `a long press on ${name}`);
   }
-
-  await touch('touchStart', [50, 60]);
-  await page.evaluate(() => window.unbind());
-  await page.clock.runFor(1000);
-  assert.deepEqual(await taken(), [], 'unbound while held');
   await context.close();
 }
