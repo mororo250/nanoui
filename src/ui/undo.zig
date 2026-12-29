@@ -102,7 +102,9 @@ pub const History = struct {
         while (tail < most and old[old.len - 1 - tail] == text[text.len - 1 - tail]) tail += 1;
         const gone = old.len - at - tail;
         const came = text[at .. text.len - tail];
-        if (joins) {
+        // With steps to redo (Vim's `u`, then `i`), more typing is a step of
+        // its own: they redo onto the text as it was.
+        if (joins and h.at == h.steps.items.len) {
             const last = &h.steps.items[h.at - 1];
             try last.join(gpa, old, at, gone, came);
             last.after = caret;

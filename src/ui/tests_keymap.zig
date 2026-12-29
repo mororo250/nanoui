@@ -202,3 +202,46 @@ test "Emacs: transpose, case, the kill ring and M-y, the region, undo" {
     try testing.expect(t.shortcut(.{ .key = 'y', .ctrl = true }));
     try testing.expectEqualStrings("copy thiscopy", k.buf.text());
 }
+
+test "typing after an undo cuts off the redo, with Vim's keys and the system's" {
+    var k: Keys = .{ .keys = .vim };
+    defer k.buf.deinit();
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&k, Keys.view), .{ .width = 400, .height = 100 });
+    defer t.deinit();
+    t.settle(1);
+    t.typeText("hello world");
+    for (0..6) |_| t.key(.left);
+    t.typeText("Q");
+    try testing.expect(t.shortcut(.{ .key = ui.Shortcut.escape }));
+    t.typeText("x");
+    t.typeText("u");
+    try testing.expectEqualStrings("helloQ world", k.buf.text());
+    // `i` would join the typing to the step before.
+    t.typeText("i");
+    t.typeText("zz");
+    try testing.expectEqualStrings("helloQzz world", k.buf.text());
+    try testing.expect(t.shortcut(.{ .key = ui.Shortcut.escape }));
+    _ = t.shortcut(.{ .key = 'r', .ctrl = true });
+    try testing.expectEqualStrings("helloQzz world", k.buf.text());
+    // And the typing is a step of its own.
+    t.typeText("u");
+    try testing.expectEqualStrings("helloQ world", k.buf.text());
+
+    var plain: Keys = .{ .keys = .system };
+    defer plain.buf.deinit();
+    var t2: ui.Tester = undefined;
+    try t2.init(testing.allocator, .init(&plain, Keys.view), .{ .width = 400, .height = 100 });
+    defer t2.deinit();
+    t2.settle(1);
+    t2.typeText("one");
+    t2.key(.left);
+    t2.typeText("X");
+    try testing.expect(t2.shortcut(.{ .key = 'z', .cmd = true }));
+    try testing.expectEqualStrings("one", plain.buf.text());
+    t2.typeText("Y");
+    _ = t2.shortcut(.{ .key = 'z', .cmd = true, .shift = true });
+    try testing.expectEqualStrings("oneY", plain.buf.text());
+    try testing.expect(t2.shortcut(.{ .key = 'z', .cmd = true }));
+    try testing.expectEqualStrings("one", plain.buf.text());
+}
