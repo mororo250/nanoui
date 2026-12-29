@@ -21,6 +21,7 @@ const Item = struct {
     file_picker: ?@import("file_bridge.zig").Descriptor,
     /// Something is painted over part of it: its node must not take the pointer.
     covered: bool,
+    href: []const u8,
     /// A heading's level (0: assume 2) and the list or listbox it is in (0: none).
     level: u8,
     container: u64,
@@ -86,7 +87,8 @@ pub fn publish(s: *web.Surface) void {
         .password = el.password,
         // A disabled bound button keeps its request; its node ignores clicks.
         .file_picker = if (el.role == .button) s.files.descriptor(el.id) else null,
-        .covered = el.role == .button and s.files.buttons.contains(el.id) and hits.covered(&s.ctx, el.id),
+        .covered = (el.href.len > 0 or el.role == .button and s.files.buttons.contains(el.id)) and hits.covered(&s.ctx, el.id),
+        .href = el.href,
         .level = el.level,
         .container = el.container,
         .controls = el.controls,

@@ -514,6 +514,7 @@ export function createHost(canvas, options = {}) {
           keyTargets: semantics ? [canvas, semantics.root] : [canvas],
           scale: options.scale,
           focusAt: (x, y) => semantics?.editorAt(x, y),
+          links: semantics?.root,
         });
         if (globalThis.matchMedia) {
           const schemeMedia = matchMedia("(prefers-color-scheme: dark)");

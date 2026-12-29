@@ -21,8 +21,10 @@ export function keyCode(name) {
 // frame yet: the DOM's focus may then be behind the view's, so Return and Space
 // on a button wait their turn as keys instead of pressing it.
 // focusAt(x, y) may name an element to focus instead of the canvas for a
-// press there. Returns a function that removes every listener.
-export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale, focusAt } = {}) {
+// press there. `links` holds elements with `a[href]` over the canvas: what the
+// pointer does on one is the canvas's, except what the browser does with a
+// link (its menu, a middle or modified click). Returns a function that removes every listener.
+export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale, focusAt, links } = {}) {
   const { pointer, pinch, wheel, key, resize, selection, pending } = sink;
   const listeners = [];
   const on = (object, name, fn, opts) => { object.addEventListener(name, fn, opts); listeners.push(() => object.removeEventListener(name, fn, opts)); };
@@ -42,7 +44,10 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
         return;
       }
       if (e.defaultPrevented || e.isComposing || !keyboard(e)) return;
-      if (e.target.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ") && !pending?.()) return;
+      // Return presses a focused button or follows a link; Space does not follow one.
+      const { tagName } = e.target;
+      if ((tagName === "BUTTON" && (e.key === "Enter" || e.key === " ") || tagName === "A" && e.key === "Enter") &&
+          !pending?.()) return;
       const editing = keyTargets.some(t => t && t !== canvas && t.contains?.(e.target)) &&
         (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");
       // Keep browser clipboard events on the semantic editor, even
@@ -92,11 +97,27 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
   const touches = touchInput((kind, x, y) => pointer(kind, x, y, 0, kind === 1 ? 16 : 0), pinch);
   let pressed, lastClick;
   const near = (point, x, y) => Math.hypot(x - point.x, y - point.y) <= 5;
+  const linkAt = node => links?.contains(node) ? node.closest?.("a[href]") : null;
+  // Listens where the pointer is the canvas's: on it, and on a link over it.
+  const surface = (name, fn, opts) => {
+    on(canvas, name, fn, opts);
+    if (links) on(links, name, e => { if (linkAt(e.target)) fn(e); }, opts);
+  };
+  // The presses on a link that the canvas was given.
+  const linkPresses = new Set();
   const touchAction = canvas.style.touchAction;
   canvas.style.touchAction = "none";
   listeners.push(() => { canvas.style.touchAction = touchAction; });
   for (const [event, kind] of [["pointermove", 0], ["pointerdown", 1], ["pointerup", 2], ["pointercancel", 3]]) {
-    on(canvas, event, e => {
+    surface(event, e => {
+      if (e.currentTarget === links) {
+        // A secondary, middle or modified press is the browser's.
+        if (kind === 1) {
+          if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+          linkPresses.add(e.pointerId);
+        } else if (kind !== 0 && !linkPresses.has(e.pointerId)) return;
+      }
+      if (kind === 2 || kind === 3) linkPresses.delete(e.pointerId);
       const mods = Number(e.shiftKey) | (Number(e.ctrlKey) << 1) | (Number(e.altKey) << 2) | (Number(e.metaKey) << 3);
       const [x, y] = coords(e);
       if (kind === 1) canvas.setPointerCapture(e.pointerId);
@@ -123,31 +144,36 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
   // Off the canvas with no button held: move the UI pointer outside,
   // as the native mouse-exit paths do, so nothing stays hovered. A
   // held button keeps the capture, and its release reports the exit.
-  on(canvas, "pointerleave", e => {
+  const leave = e => {
+    // Between the canvas and its links the pointer has not left.
+    if (e.relatedTarget === canvas || linkAt(e.relatedTarget)) return;
     if (e.pointerType !== "touch" && e.buttons === 0) pointer(0, -1e6, -1e6, 0, 0, 1);
-  });
+  };
+  on(canvas, "pointerleave", leave);
+  // `pointerleave` does not bubble, so a link's is heard as `pointerout`.
+  if (links) on(links, "pointerout", e => { if (linkAt(e.target)) leave(e); });
   on(canvas, "lostpointercapture", e => {
     if (e.pointerType === "touch") touches.event(3, e.pointerId, ...coords(e));
   });
   // Safari reports a cumulative scale; Chromium and Firefox use
   // ctrl-modified wheel deltas for trackpad pinch gestures.
   let gestureScale = null;
-  on(canvas, "gesturestart", e => {
+  surface("gesturestart", e => {
     gestureScale = touches.active() ? null : 1;
     e.preventDefault();
   }, { passive: false });
-  on(canvas, "gesturechange", e => {
+  surface("gesturechange", e => {
     if (gestureScale !== null && !touches.active() && e.scale > 0) {
       pinch(...coords(e), e.scale / gestureScale);
       gestureScale = e.scale;
     }
     e.preventDefault();
   }, { passive: false });
-  on(canvas, "gestureend", e => {
+  surface("gestureend", e => {
     gestureScale = null;
     e.preventDefault();
   }, { passive: false });
-  on(canvas, "wheel", e => {
+  surface("wheel", e => {
     const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? canvas.clientHeight : 1;
     if (e.ctrlKey && e.deltaY !== 0) {
       if (gestureScale === null && !touches.active())

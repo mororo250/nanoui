@@ -4,10 +4,11 @@ const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "ra
 const containers = new Set(["list", "listbox", "menu", "dialog"]);
 const liveRegions = new Set(["status", "alert"]);
 const tagFor = (item, combobox) => item.role === "text_field" ? (item.password || combobox ? "input" : "textarea") :
-  containers.has(item.role) ? "div" : button.has(item.role) ? "button" : "span";
+  containers.has(item.role) ? "div" : item.role === "link" && item.href && item.enabled ? "a" :
+  button.has(item.role) ? "button" : "span";
 let nextProjection = 0;
 const isEditor = node => node?.tagName === "TEXTAREA" || node?.tagName === "INPUT";
-const takesFocus = node => node?.tagName === "BUTTON" || isEditor(node);
+const takesFocus = node => node?.tagName === "BUTTON" || node?.tagName === "A" || isEditor(node);
 
 export function createSemantics(canvas, send, pickFile, hitAt) {
   const prefix = `nanoui-${++nextProjection}-`;
@@ -35,7 +36,7 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
     if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey) return;
     const modal = [...root.querySelectorAll('[aria-modal="true"]')].at(-1);
     if (!modal) return;
-    const stops = [...modal.querySelectorAll("button, input, textarea")].filter(node =>
+    const stops = [...modal.querySelectorAll("a[href], button, input, textarea")].filter(node =>
       node.tabIndex >= 0 && node.getAttribute("aria-disabled") !== "true");
     e.preventDefault();
     if (!stops.length) return;
@@ -128,6 +129,24 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
           if (node.getAttribute("aria-disabled") !== "true") pickFile(id, file);
         }
         else send(["access", id, true]);
+      });
+    }
+    if (tag === "a") {
+      // Unlike the other elements, a link takes the pointer, so that the
+      // browser offers its own menu and opens tabs on a middle or modified
+      // click. A plain press goes to the canvas (input.js), which activates
+      // the box; the link itself is never followed by one.
+      node.draggable = false;
+      node.style.touchAction = "none";
+      node.style.cursor = "pointer";
+      let pressed = false;
+      node.addEventListener("pointerdown", () => { pressed = true; });
+      node.addEventListener("click", e => {
+        if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+        e.preventDefault();
+        // Without a press it is Return or a screen reader.
+        if (e.detail === 0 || !pressed) send(["access", id, true]);
+        pressed = false;
       });
     }
     if (tag !== "span") node.addEventListener("focus", () => {
@@ -261,6 +280,11 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
         node.box = item.rect;
         place(node, item.rect, at);
         if (isEditor(node)) mirror(node, item, snapshot.focus);
+        if (tag === "a") {
+          if (node.getAttribute("href") !== item.href) node.setAttribute("href", item.href);
+          // Under a popup, the pointer is the popup's: it goes to the canvas.
+          node.style.pointerEvents = item.covered ? "none" : "auto";
+        }
         if (item.file_picker) {
           fileButtons.set(id, item.file_picker);
           // Under a popup, the pointer is the popup's: it goes to the canvas.

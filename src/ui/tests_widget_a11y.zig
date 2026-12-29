@@ -114,3 +114,27 @@ test "kit.spinner requests no frames under Reduce Motion" {
     defer t.deinit();
     try testing.expect(!t.ctx.animating);
 }
+
+test "a link's address reaches the element" {
+    const Links = struct {
+        fn view(_: *@This(), c: *ui.Context) void {
+            for ([_][]const u8{ "?run=7", "" }) |href| {
+                const box = ui.div(c).size(80, 20);
+                defer box.end();
+                access.describe(c, box.index, .{ .role = .link, .label = "Run", .href = href });
+                ui.text(c, "Run", .{});
+            }
+        }
+    };
+    var s: Links = .{};
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&s, Links.view), .{});
+    defer t.deinit();
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    const els = try elements(&t, arena.allocator());
+
+    try testing.expectEqual(2, els.len);
+    try testing.expectEqualStrings("?run=7", els[0].href);
+    try testing.expectEqualStrings("", els[1].href);
+}

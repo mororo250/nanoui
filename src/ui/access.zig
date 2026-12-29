@@ -67,6 +67,9 @@ pub const Item = struct {
     modal: bool = false,
     /// A text field that searches.
     search: bool = false,
+    /// Where a link leads. In the browser it is then a real link, which can be
+    /// opened in a new tab; a plain click still activates the box. Elsewhere unused.
+    href: []const u8 = "",
 };
 
 /// What the system asks for, set by the platform before each frame, and
@@ -173,6 +176,8 @@ pub const Describe = struct {
     invalid: bool = false,
     modal: bool = false,
     search: bool = false,
+    /// See `Item.href`.
+    href: []const u8 = "",
 };
 
 pub const State = struct {
@@ -217,6 +222,7 @@ pub fn describe(c: *Context, index: u32, d: Describe) void {
     it.invalid = d.invalid;
     it.modal = d.modal;
     it.search = d.search;
+    it.href = if (d.href.len > 0) (c.alloc().dupe(u8, d.href) catch "") else "";
 }
 
 /// Box `field_id` (a picker's query) operates listbox `listbox_id`: the
@@ -275,6 +281,8 @@ pub const Element = struct {
     invalid: bool = false,
     modal: bool = false,
     search: bool = false,
+    /// See `Item.href`.
+    href: []const u8 = "",
 };
 
 /// The box of the modal dialog on top: the last one built, as dialogs stack.
@@ -436,7 +444,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
             if (label.len == 0 and !live and !unseen) label = takeCaption(out, vis);
-            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search });
+            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search, .href = it.href });
             // Only a published container is named: the rows of one clipped out
             // of view stand alone (or in the container around it).
             if (holds) containers[i] = it.id;

@@ -4,6 +4,7 @@ import { checkGalleryKeyboard } from './gallery_keyboard.mjs';
 import { checkPinchCurve } from './input_browser.mjs';
 import { checkRolesAndCursor } from './a11y_browser.mjs';
 import { checkDialog } from './dialog_browser.mjs';
+import { checkLink } from './link_browser.mjs';
 import { checkScrollFocus } from './scroll_browser.mjs';
 import { checkText } from './text_browser.mjs';
 import { checkSemantics } from './semantics_browser.mjs';
@@ -208,6 +209,7 @@ try {
   await checkPinchCurve(browser, host.url, errors);
   await checkRolesAndCursor(browser, host.url, errors);
   await checkDialog(browser, host.url, errors);
+  await checkLink(browser, host.url, errors);
   await checkScrollFocus(browser, host.url, errors);
   await checkText(browser, host.url, errors);
   const closing = await context.newPage();
