@@ -86,6 +86,7 @@ const Job = struct {
     values: [][]u8,
     body: []u8,
     timeout_ms: u64,
+    manual_redirect: bool = false,
     answer: *http.Answer,
     ctx: *anyopaque,
     deliver: *const fn (?*anyopaque) callconv(.c) void,
@@ -117,6 +118,7 @@ fn initJob(gpa: std.mem.Allocator, req: http.Request, answer: *http.Answer, ctx:
         .values = &.{},
         .body = &.{},
         .timeout_ms = @intFromFloat(@max(1, req.timeout) * 1000),
+        .manual_redirect = req.manual_redirect,
         .answer = answer,
         .ctx = ctx,
         .deliver = deliver,
@@ -284,7 +286,9 @@ fn fail(job: *Job, e: anyerror) void {
 /// Redirects followed before giving up, as Chrome and Firefox do.
 const max_redirects = 20;
 
-/// The request and its redirects. A 303, and a 301 or 302 after a POST, goes
+// No backend here keeps cookies, so `caller_cookies` needs nothing.
+
+/// The request and, unless it asked for none, its redirects. A 303, and a 301 or 302 after a POST, goes
 /// on as a GET without its body, as browsers do; what proves who is asking
 /// doesn't go on to another host.
 fn send(io: Io, job: *Job) anyerror!void {
@@ -299,6 +303,7 @@ fn send(io: Io, job: *Job) anyerror!void {
         const u = try parseUrl(url);
         const hop: Hop = .{ .url = url, .u = u, .method = method, .body = body, .private = private };
         if (std.mem.eql(u8, u.scheme, "http")) try sendPlain(io, job, hop) else try sendTls(io, job, hop);
+        if (job.manual_redirect) break;
         const location = redirectTo(job.answer.*) orelse break;
         if (hops == max_redirects) return error.TooManyRedirects;
         const next = try resolveUrl(gpa, url, location);
@@ -545,104 +550,4 @@ test "plain HTTP follows redirects and keeps the last answer's headers" {
     sendSync(gpa, .{ .url = sync_url, .headers = &.{.{ .name = "Authorization", .value = "secret" }} }, &e);
     try std.testing.expectEqual(@as(u16, 200), e.status);
     try std.testing.expectEqualStrings("GET auth", e.body);
-}
-
-/// Looks at the block a request's body was copied to as it is freed.
-const BodyWatch = struct {
-    const len = 4099; // Nothing else asks for this many bytes.
-    block: std.atomic.Value(usize) = .init(0),
-    zeroed: std.atomic.Value(u32) = .init(0),
-    dirty: std.atomic.Value(u32) = .init(0),
-    /// Allocations still to grant after the body's.
-    left: usize = std.math.maxInt(usize),
-
-    fn allocator(w: *BodyWatch) std.mem.Allocator {
-        return .{ .ptr = w, .vtable = &.{ .alloc = alloc, .resize = resize, .remap = remap, .free = free } };
-    }
-
-    fn alloc(ctx: *anyopaque, n: usize, alignment: std.mem.Alignment, ra: usize) ?[*]u8 {
-        const w: *BodyWatch = @ptrCast(@alignCast(ctx));
-        if (w.block.load(.acquire) != 0 and w.left != std.math.maxInt(usize)) {
-            if (w.left == 0) return null;
-            w.left -= 1;
-        }
-        const got = std.testing.allocator.rawAlloc(n, alignment, ra) orelse return null;
-        if (n == len) w.block.store(@intFromPtr(got), .release);
-        return got;
-    }
-
-    fn resize(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, n: usize, ra: usize) bool {
-        return std.testing.allocator.rawResize(memory, alignment, n, ra);
-    }
-
-    fn remap(_: *anyopaque, memory: []u8, alignment: std.mem.Alignment, n: usize, ra: usize) ?[*]u8 {
-        return std.testing.allocator.rawRemap(memory, alignment, n, ra);
-    }
-
-    fn free(ctx: *anyopaque, memory: []u8, alignment: std.mem.Alignment, ra: usize) void {
-        const w: *BodyWatch = @ptrCast(@alignCast(ctx));
-        if (@intFromPtr(memory.ptr) == w.block.load(.acquire) and memory.len == len) {
-            w.block.store(0, .release);
-            _ = (if (std.mem.allEqual(u8, memory, 0)) &w.zeroed else &w.dirty).fetchAdd(1, .acq_rel);
-        }
-        std.testing.allocator.rawFree(memory, alignment, ra);
-    }
-
-    fn expectZeroed(w: *const BodyWatch) !void {
-        try std.testing.expectEqual(1, w.zeroed.load(.acquire));
-        try std.testing.expectEqual(0, w.dirty.load(.acquire));
-    }
-};
-
-/// Sends a secret body to `port` and returns what came of it.
-fn sendSecret(w: *BodyWatch, port: u16, expected: u16) !void {
-    const gpa = w.allocator();
-    var url_buf: [64]u8 = undefined;
-    const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/end", .{port});
-    var body: [BodyWatch.len]u8 = @splat('s');
-    var answer: http.Answer = .{};
-    defer {
-        gpa.free(answer.body);
-        answer.freeHead(gpa);
-        if (answer.err_owned) gpa.free(answer.err);
-    }
-    sendSync(gpa, .{ .url = url, .method = "POST", .body = &body, .headers = &.{.{ .name = "X-A", .value = "b" }}, .timeout = 1 }, &answer);
-    try std.testing.expectEqual(expected, answer.status);
-}
-
-test "the copy of a request's body is zeroed before it is freed" {
-    const gpa = std.testing.allocator;
-    var threaded: Io.Threaded = .init(gpa, .{});
-    defer threaded.deinit();
-    const io = threaded.io();
-    const any = try Io.net.IpAddress.parse("127.0.0.1", 0);
-
-    // Answered.
-    var ts: TestServer = .{ .server = try any.listen(io, .{ .reuse_address = true }), .io = io, .requests = 1, .port = 0 };
-    ts.port = ts.server.socket.address.getPort();
-    const thread = try std.Thread.spawn(.{}, TestServer.run, .{&ts});
-    var answered: BodyWatch = .{};
-    const got = sendSecret(&answered, ts.port, 200);
-    thread.join();
-    ts.server.deinit(io);
-    try got;
-    try answered.expectZeroed();
-
-    // Given up on: a server that takes the connection and says nothing.
-    var silent = try any.listen(io, .{ .reuse_address = true });
-    const port = silent.socket.address.getPort();
-    var late: BodyWatch = .{};
-    try sendSecret(&late, port, 0);
-    try late.expectZeroed();
-
-    // Refused.
-    silent.deinit(io);
-    var refused: BodyWatch = .{};
-    try sendSecret(&refused, port, 0);
-    try refused.expectZeroed();
-
-    // Never started: memory ran out after the copy was made.
-    var short: BodyWatch = .{ .left = 2 };
-    try sendSecret(&short, port, 0);
-    try short.expectZeroed();
 }

@@ -11,13 +11,15 @@
 //!         s.window.redraw();
 //!     }
 //!
-//! Redirects are followed everywhere; `Response.url` says where they led and
-//! `Response.headers` what the server said.
+//! Redirects are followed everywhere, unless a request asks for none;
+//! `Response.url` says where they led and `Response.headers` what the server
+//! said. In a browser there is no backend: every request fails.
 const std = @import("std");
 const builtin = @import("builtin");
 const apple = builtin.os.tag == .macos or builtin.os.tag == .ios;
 const objc = if (apple) @import("objc.zig") else struct {};
 const portable = @import("http_portable.zig");
+const sessions = if (apple) @import("http_session.zig") else struct {};
 
 pub const Header = struct { name: []const u8, value: []const u8 };
 
@@ -29,6 +31,14 @@ pub const Request = struct {
     /// Seconds without a byte before it gives up (on Linux, Windows and
     /// Android, for the whole answer).
     timeout: f64 = 30,
+    /// Follow no redirect: the 3xx is the answer, with its headers, and
+    /// nothing is sent to where it points.
+    manual_redirect: bool = false,
+    /// The caller keeps the cookies: the system stores none of the answer's
+    /// and adds none to the request. A `Cookie` header of the caller's is
+    /// sent. On Apple's systems a followed redirect may take that header
+    /// along; ask for `manual_redirect` too.
+    caller_cookies: bool = false,
 };
 
 pub const Response = struct {
@@ -40,7 +50,9 @@ pub const Response = struct {
     err: []const u8 = "",
     /// The answer's headers, their names in lower case; as the body, valid
     /// until the callback returns. On Apple's systems repeated headers come
-    /// folded into one, and cookies are the system's to keep.
+    /// folded into one, `Set-Cookie` too (its values joined by ", "), and
+    /// cookies are the system's to keep unless the request had
+    /// `caller_cookies`.
     headers: []const Header = &.{},
     /// Where the answer came from: the URL asked for, or where its redirects
     /// led, which is what a page's relative links resolve against.
@@ -103,6 +115,7 @@ fn makeAppleRequest(req: Request) ?objc.Object {
     const r = objc.msg(objc.Object, objc.class("NSMutableURLRequest"), "requestWithURL:", .{url});
     objc.msg(void, r, "setHTTPMethod:", .{objc.nsString(req.method)});
     objc.msg(void, r, "setTimeoutInterval:", .{req.timeout});
+    if (req.caller_cookies) objc.msg(void, r, "setHTTPShouldHandleCookies:", .{objc.NO});
     for (req.headers) |h| objc.msg(void, r, "setValue:forHTTPHeaderField:", .{ objc.nsString(h.value), objc.nsString(h.name) });
     if (req.body.len > 0) {
         const data = objc.msg(objc.Object, objc.class("NSData"), "dataWithBytes:length:", .{ req.body.ptr, @as(objc.NSUInteger, req.body.len) });
@@ -176,7 +189,7 @@ pub fn send(gpa: std.mem.Allocator, req: Request) OwnedResponse {
     const sem = objc.dispatch_semaphore_create(0);
     defer objc.dispatch_release(@ptrCast(sem));
     var wait_ctx: Wait = .{ .gpa = gpa, .answer = &out.answer, .sem = sem };
-    const session = objc.msg(objc.Object, objc.class("NSURLSession"), "sharedSession", .{});
+    const session = sessions.get(req.manual_redirect, req.caller_cookies);
     var block = objc.Block(Wait, &.{ ?objc.Object, ?objc.Object, ?objc.Object }).init(&wait_ctx, Wait.done);
     const task = objc.msg(objc.Object, session, "dataTaskWithRequest:completionHandler:", .{ r, @as(*anyopaque, @ptrCast(&block)) });
     objc.msg(void, task, "resume", .{});
@@ -201,7 +214,7 @@ pub fn fetch(gpa: std.mem.Allocator, req: Request, ctx: anytype, comptime done: 
         p.answer.err = "not a URL";
         return P.deliver(p);
     };
-    const session = objc.msg(objc.Object, objc.class("NSURLSession"), "sharedSession", .{});
+    const session = sessions.get(req.manual_redirect, req.caller_cookies);
     // The session copies the block (and with it `p`), and calls it on a
     // queue of its own.
     var block = objc.Block(P, &.{ ?objc.Object, ?objc.Object, ?objc.Object }).init(p, P.answered);
@@ -274,6 +287,7 @@ fn Pending(comptime Ctx: type, comptime done: fn (Ctx, Response) void) type {
 test {
     _ = portable;
     _ = @import("http_url.zig");
+    _ = @import("http_options_test.zig");
 }
 
 test "a request is answered on the main thread, its body copied" {
