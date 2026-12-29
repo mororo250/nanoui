@@ -15,7 +15,8 @@ export function keyCode(name) {
 // Listen on `canvas` and report input through `sink`: pointer(kind, x, y,
 // button, mods, clicks), pinch(x, y, factor, dx, dy), wheel(x, y, dx, dy),
 // key(kind, code, mods, typed) and resize(width?, height?). Coordinates are
-// CSS pixels from the canvas origin. selection(), when there is one, is the
+// CSS pixels from the canvas origin. A finger held still is the secondary
+// button's press, but not on a link or a field. selection(), when there is one, is the
 // text selected on the canvas, which the browser's Copy then takes.
 // pending(), when there is one, says that a key the sink took has not reached a
 // frame yet: the DOM's focus may then be behind the view's, so Return and Space
@@ -94,7 +95,12 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
   }
   const coords = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   // Zig is told that a press is a finger's (bit 16 of the modifiers).
-  const touches = touchInput((kind, x, y) => pointer(kind, x, y, 0, kind === 1 ? 16 : 0), pinch);
+  const touches = touchInput((kind, x, y) => pointer(kind, x, y, 0, kind === 1 ? 16 : 0), pinch, (x, y) => {
+    // As the mouse's press does, so a screen reader is left on the menu that opens.
+    if (keyboard) canvas.focus({ preventScroll: true });
+    pointer(1, x, y, 2, 16);
+  });
+  listeners.push(touches.release);
   let pressed, lastClick;
   const near = (point, x, y) => Math.hypot(x - point.x, y - point.y) <= 5;
   const linkAt = node => links?.contains(node) ? node.closest?.("a[href]") : null;
@@ -123,9 +129,11 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
       if (kind === 1) canvas.setPointerCapture(e.pointerId);
       // Focus inside the gesture: iOS shows its keyboard only then. A touch
       // focuses on release so a scroll does not close the editor.
-      if (keyboard && (kind === 1 ? e.pointerType !== "touch" : kind === 2 && e.pointerType === "touch"))
+      // A long press was the menu's, and leaves the focus to it.
+      if (keyboard && (kind === 1 ? e.pointerType !== "touch" : kind === 2 && e.pointerType === "touch" && !touches.held()))
         (focusAt?.(x, y) ?? canvas).focus({ preventScroll: true });
-      if (e.pointerType === "touch") touches.event(kind, e.pointerId, x, y);
+      // A link and a field keep the long press the browser has for them.
+      if (e.pointerType === "touch") touches.event(kind, e.pointerId, x, y, e.currentTarget === links || !!focusAt?.(x, y));
       else {
         if (kind === 1) {
           const repeated = e.button === 0 && lastClick && e.timeStamp - lastClick.time <= 500 && near(lastClick, x, y);
@@ -203,10 +211,16 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
   return () => { for (const off of listeners.splice(0)) off(); };
 }
 
-function touchInput(pointer, pinch) {
+// How long the browsers' own long press takes.
+const longPress = 500;
+
+function touchInput(pointer, pinch, secondary) {
   const contacts = new Map();
   let dragging = false;
   let multi = false;
+  // The finger has been held long enough: it does nothing more.
+  let held = false;
+  let timer;
   let baseline;
   const dragThreshold = 5;
 
@@ -220,9 +234,13 @@ function touchInput(pointer, pinch) {
     };
   }
 
-  function event(kind, id, x, y) {
+  const release = () => clearTimeout(timer);
+
+  function event(kind, id, x, y, native) {
     if (kind === 1) {
       contacts.set(id, { x, y, startX: x, startY: y });
+      release();
+      if (contacts.size === 1 && !native) timer = setTimeout(() => { held = true; secondary(x, y); }, longPress);
       if (contacts.size >= 2) {
         if (dragging) pointer(3, x, y);
         multi = true;
@@ -241,8 +259,9 @@ function touchInput(pointer, pinch) {
         if (next && baseline && next.distance >= 1 && baseline.distance >= 1)
           pinch(next.x, next.y, next.distance / baseline.distance, next.x - baseline.x, next.y - baseline.y);
         baseline = next;
-      } else {
+      } else if (!held) {
         if (!dragging && Math.hypot(x - contact.startX, y - contact.startY) >= dragThreshold) {
+          release();
           pointer(1, contact.startX, contact.startY);
           dragging = true;
         }
@@ -250,7 +269,8 @@ function touchInput(pointer, pinch) {
       }
       return;
     }
-    if (!multi) {
+    release();
+    if (!multi && !held) {
       if (kind === 2 && !dragging) pointer(1, contact.startX, contact.startY);
       if (dragging || kind === 2) pointer(kind, x, y);
     }
@@ -259,8 +279,9 @@ function touchInput(pointer, pinch) {
     if (contacts.size === 0) {
       dragging = false;
       multi = false;
+      held = false;
     }
   }
 
-  return { active: () => contacts.size > 0, event };
+  return { active: () => contacts.size > 0, held: () => held, event, release };
 }
