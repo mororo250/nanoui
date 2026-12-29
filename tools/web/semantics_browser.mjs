@@ -28,6 +28,32 @@ async function checkAccents(context, page) {
   await input.detach();
 }
 
+// Placing many elements asks the browser for the canvas's place once: asked
+// per element, it lays the page out again each time.
+async function checkPlacement(page) {
+  const asked = await page.evaluate(async () => {
+    const { createSemantics } = await import('./semantics.js');
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    let asks = 0;
+    const measure = canvas.getBoundingClientRect.bind(canvas);
+    canvas.getBoundingClientRect = () => { asks++; return measure(); };
+    const layer = createSemantics(canvas, () => {}, undefined, () => 1n);
+    const items = Array.from({ length: 50 }, (_, i) =>
+      ({ id: String(i + 1), role: 'button', label: `b${i}`, enabled: true, rect: { x: 0, y: i, w: 8, h: 8 } }));
+    layer.publish(JSON.stringify({ items }));
+    const publish = asks;
+    window.dispatchEvent(new Event('resize'));
+    const relayout = asks - publish;
+    const last = layer.root.querySelector('[aria-label="b49"]');
+    const top = parseFloat(last.style.top) - measure().top;
+    layer.destroy();
+    canvas.remove();
+    return { publish, relayout, top };
+  });
+  assert.deepEqual(asked, { publish: 1, relayout: 1, top: 49 });
+}
+
 export async function checkSemantics(browser, url, errors) {
   {
     const context = await browser.newContext({ viewport: { width: 960, height: 960 } });
@@ -71,6 +97,7 @@ export async function checkSemantics(browser, url, errors) {
     });
     assert.deepEqual(entries, ['你', 'x', '你', 'x'], 'a field takes composed text once, a password too');
     await checkAccents(context, page);
+    await checkPlacement(page);
     await password.focus();
     await page.keyboard.type('s3cr3t');
     const copied = await page.evaluate(() => {

@@ -418,6 +418,7 @@ test {
     _ = @import("tests_access_announce.zig");
     _ = @import("tests_frame_memory.zig");
     _ = @import("tests_access_modal.zig");
+    _ = @import("tests_modal_focus.zig");
     _ = @import("tests_access_range.zig");
     _ = @import("tests_access_attrs.zig");
     _ = @import("tests_access_caret.zig");

@@ -71,9 +71,10 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
 
   // `box` is the control's area; `anchor` is where its node sits, which for
   // the focused editor is the caret, so IME candidates appear beside it.
-  const place = (node, rect) => {
+  // `b` is the canvas's place in the window, read once for a whole pass: asked
+  // after a style write, the browser lays the page out again to answer.
+  const place = (node, rect, b) => {
     node.anchor = rect;
-    const b = canvas.getBoundingClientRect();
     Object.assign(node.style, {
       left: `${b.left + rect.x}px`, top: `${b.top + rect.y}px`,
       width: `${Math.max(1, rect.w)}px`, height: `${Math.max(1, rect.h)}px`,
@@ -215,6 +216,7 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
     const created = new Set();
     reconciling = true;
     try {
+      const at = canvas.getBoundingClientRect();
       // Each parent's last placed child: the root's starts after the live region.
       const previous = new Map([[root, live]]);
       const lists = new Map();
@@ -257,7 +259,7 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
           parent.insertBefore(node, want);
         previous.set(parent, node);
         node.box = item.rect;
-        place(node, item.rect);
+        place(node, item.rect, at);
         if (isEditor(node)) mirror(node, item, snapshot.focus);
         if (item.file_picker) {
           fileButtons.set(id, item.file_picker);
@@ -355,7 +357,7 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
       const moved = now !== focusedId || created.has(target);
       focusedId = now;
       if (isEditor(nextEditor)) {
-        place(nextEditor, focused.rect);
+        place(nextEditor, focused.rect, at);
         if (owned && document.activeElement !== nextEditor) nextEditor.focus({ preventScroll: true });
       } else if (owned) {
         // Return and Space press the DOM's focused element, so it goes where
@@ -376,7 +378,10 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
   }
 
   // The canvas moves with page scroll, resizes and the on-screen keyboard.
-  const relayout = () => { for (const node of nodes.values()) if (node.anchor) place(node, node.anchor); };
+  const relayout = () => {
+    const b = canvas.getBoundingClientRect();
+    for (const node of nodes.values()) if (node.anchor) place(node, node.anchor, b);
+  };
   const view = globalThis.visualViewport;
   globalThis.addEventListener("scroll", relayout, { capture: true, passive: true });
   globalThis.addEventListener("resize", relayout);

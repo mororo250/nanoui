@@ -286,6 +286,32 @@ pub fn modalRoot(c: *const Context) ?u32 {
     return top;
 }
 
+/// Behind a modal dialog nothing takes the keyboard, so Tab goes round in it.
+/// Keeps the focusable ids that some box in the dialog has, in their order,
+/// in one pass over the boxes: a dialog's form has thousands of them.
+pub fn keepFocusInModal(c: *Context) void {
+    const root = modalRoot(c) orelse return;
+    const ids = c.focusable_ids.items;
+    const inside = c.alloc().alloc(bool, c.nodes.items.len) catch return;
+    // Each focusable id, and whether a box in the dialog has it.
+    var held: std.AutoHashMapUnmanaged(u64, bool) = .empty;
+    held.ensureTotalCapacity(c.alloc(), @intCast(ids.len)) catch return;
+    for (ids) |id| held.putAssumeCapacity(id, false);
+    for (c.nodes.items, 0..) |n, i| {
+        // A box is built after its parent, whose answer is therefore known.
+        inside[i] = i == root or (n.parent < i and inside[n.parent]);
+        if (inside[i]) if (held.getPtr(n.id)) |in_dialog| {
+            in_dialog.* = true;
+        };
+    }
+    var kept: usize = 0;
+    for (ids) |id| if (held.get(id).?) {
+        ids[kept] = id;
+        kept += 1;
+    };
+    c.focusable_ids.shrinkRetainingCapacity(kept);
+}
+
 /// Whether box `index` is `root` or inside it.
 pub fn within(c: *const Context, index: u32, root: u32) bool {
     var at = index;
@@ -297,12 +323,10 @@ pub fn within(c: *const Context, index: u32, root: u32) bool {
 }
 
 /// Whether box `index` takes the keyboard and only scrolling keeps it from
-/// view: scrolling what holds it would show it.
-fn scrollReaches(c: *const Context, index: u32) bool {
+/// view: scrolling what holds it would show it. `stops` holds the Tab stops.
+fn scrollReaches(c: *const Context, stops: *const std.AutoHashMapUnmanaged(u64, void), index: u32) bool {
     const nodes = c.nodes.items;
-    // A finished frame's ids have moved to `last_focusable_ids`.
-    const ids = if (c.building) c.focusable_ids.items else c.last_focusable_ids.items;
-    if (std.mem.indexOfScalar(u64, ids, nodes[index].id) == null) return false;
+    if (!stops.contains(nodes[index].id)) return false;
     var rect = nodes[index].rect;
     if (rect.w <= 0 or rect.h <= 0) return false;
     var at = index;
@@ -355,6 +379,10 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
     };
     const view: types.Rect = .{ .x = 0, .y = 0, .w = c.size.w, .h = c.size.h };
     const modal = modalRoot(c);
+    // The Tab stops, looked up for every element out of view. A finished
+    // frame's ids have moved to `last_focusable_ids`.
+    var stops: std.AutoHashMapUnmanaged(u64, void) = .empty;
+    for (if (c.building) c.focusable_ids.items else c.last_focusable_ids.items) |id| try stops.put(arena, id, {});
     for (nodes, 0..) |n, i| {
         var f: Flag = .{};
         var clip = view;
@@ -402,7 +430,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             // Scrolled out of view, the keyboard still goes to it; the empty
             // rectangle keeps the pointer from it.
             const unseen = vis.w <= 0 or vis.h <= 0;
-            if (!live and (behind or (unseen and !scrollReaches(c, @intCast(i))))) continue;
+            if (!live and (behind or (unseen and !scrollReaches(c, &stops, @intCast(i))))) continue;
             // A text field's child text is its typed value (or password bullets),
             // never its accessible name; when it has no placeholder, let a caption
             // before it on the same line name it.
@@ -419,7 +447,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             const label = try textOf(c, arena, @intCast(i));
             if (label.len == 0) continue;
             f.claimed = true;
-            if (behind or ((vis.w <= 0 or vis.h <= 0) and !scrollReaches(c, @intCast(i)))) continue;
+            if (behind or ((vis.w <= 0 or vis.h <= 0) and !scrollReaches(c, &stops, @intCast(i)))) continue;
             try out.append(arena, .{ .id = n.id, .role = .button, .label = label, .rect = vis, .container = container, .implied = true });
             continue;
         }
