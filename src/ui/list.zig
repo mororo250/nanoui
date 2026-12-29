@@ -36,7 +36,21 @@ pub const Options = struct {
 };
 
 /// `of(ctx, i)` is what row `i` is (a hash of its id).
-pub const RowKey = struct { ctx: *const anyopaque, of: *const fn (*const anyopaque, usize) u64 };
+pub const RowKey = struct {
+    ctx: *const anyopaque,
+    of: *const fn (*const anyopaque, usize) u64,
+
+    /// `of(rows, i)` over `rows`, a const pointer to anything, without the
+    /// app casting it back.
+    pub fn from(rows: anytype, comptime of: fn (@TypeOf(rows), usize) u64) RowKey {
+        const Typed = struct {
+            fn call(ctx: *const anyopaque, i: usize) u64 {
+                return of(@ptrCast(@alignCast(ctx)), i);
+            }
+        };
+        return .{ .ctx = rows, .of = Typed.call };
+    }
+};
 
 /// The row that had the keyboard when the list was last built.
 pub const Held = struct {

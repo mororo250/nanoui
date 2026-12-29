@@ -11,13 +11,12 @@ const Items = struct {
     list: u64 = 0,
     built: usize = 0,
 
-    fn keyOf(ctx: *const anyopaque, i: usize) u64 {
-        const s: *const Items = @ptrCast(@alignCast(ctx));
+    fn keyOf(s: *const Items, i: usize) u64 {
         return s.ids.items[i];
     }
 
     fn view(s: *Items, c: *ui.Context) void {
-        var rows = ui.list(c, .{ .count = s.ids.items.len, .row_height = 28, .row_key = if (s.keyed) .{ .ctx = s, .of = keyOf } else null });
+        var rows = ui.list(c, .{ .count = s.ids.items.len, .row_height = 28, .row_key = if (s.keyed) .from(@as(*const Items, s), keyOf) else null });
         defer rows.end();
         s.list = c.node(rows.box).id;
         s.built = 0;
