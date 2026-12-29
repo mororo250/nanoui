@@ -101,6 +101,36 @@ async function checkLandmark(page) {
   assert.deepEqual(said, [['Inspector', true, 'Add'], ['Inspector', true, null]]);
 }
 
+// The other landmarks and a list of items hold their contents, and are said as
+// what they are.
+async function checkRegions(page) {
+  const said = await page.evaluate(async () => {
+    const { createSemantics } = await import('./semantics.js');
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const layer = createSemantics(canvas, () => {}, undefined, () => 1n);
+    const rect = { x: 0, y: 0, w: 8, h: 8 };
+    const item = (id, role, label, container) => ({ id, role, label, container, enabled: true, rect });
+    layer.publish(JSON.stringify({ items: [
+      item('1', 'navigation', 'Settings', '0'),
+      item('2', 'link', 'Profile', '1'),
+      item('3', 'main', '', '0'),
+      item('4', 'item_list', 'Runs', '3'),
+      item('5', 'list_item', '', '4'),
+      item('6', 'button', 'Cancel', '5'),
+    ] }));
+    const tree = node => [...node.children].map(child => [child.getAttribute('role'), child.getAttribute('aria-label'), tree(child)]);
+    const regions = tree(layer.root).filter(([role]) => role === 'navigation' || role === 'main');
+    layer.destroy();
+    canvas.remove();
+    return regions;
+  });
+  assert.deepEqual(said, [
+    ['navigation', 'Settings', [['link', 'Profile', []]]],
+    ['main', '', [['list', 'Runs', [['listitem', '', [[null, 'Cancel', []]]]]]]],
+  ]);
+}
+
 export async function checkSemantics(browser, url, errors) {
   {
     const context = await browser.newContext({ viewport: { width: 960, height: 960 } });
@@ -147,6 +177,7 @@ export async function checkSemantics(browser, url, errors) {
     await checkPlacement(page);
     await checkPopups(page);
     await checkLandmark(page);
+    await checkRegions(page);
     await password.focus();
     await page.keyboard.type('s3cr3t');
     const copied = await page.evaluate(() => {

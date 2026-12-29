@@ -362,12 +362,12 @@ pub fn property(interface: *Interface, id: i32, out: *Variant) callconv(.winapi)
         P.is_control_element => out.* = .boolean(true),
         P.is_content_element => out.* = .boolean(model.isContentElement(item.role)),
         P.is_password => out.* = .boolean(item.password),
-        P.landmark_type => if (item.role == .complementary) {
-            out.* = .integer(model.custom_landmark);
+        P.landmark_type => if (model.landmark(item.role)) |of| {
+            out.* = .integer(of.type);
         },
-        P.localized_landmark_type => if (item.role == .complementary) {
+        P.localized_landmark_type => if (model.landmark(item.role)) |of| {
             var ptr: ?*anyopaque = null;
-            const hr = allocBstr(items.arena.allocator(), "complementary", &ptr);
+            const hr = allocBstr(items.arena.allocator(), of.name, &ptr);
             if (hr != ok) return hr;
             out.* = Variant.bstr(ptr);
         },

@@ -48,6 +48,22 @@ const Form = struct {
             ui.access.describe(c, side.index, .{ .role = .complementary, .label = "Inspector" });
             _ = ui.textArea(c, &f.note, .{ .placeholder = "Note" });
         }
+        {
+            // Nameless, a landmark takes no text beside it for its name.
+            const line = ui.div(c).row().gap(4);
+            defer line.end();
+            ui.label(c, "Beside");
+            const main = ui.div(c).column().w(100);
+            defer main.end();
+            ui.access.describe(c, main.index, .{ .role = .main });
+            const rows = ui.div(c).column();
+            defer rows.end();
+            ui.access.describe(c, rows.index, .{ .role = .item_list });
+            const row = ui.div(c).column();
+            defer row.end();
+            ui.access.describe(c, row.index, .{ .role = .list_item });
+            ui.label(c, "Entry");
+        }
         ui.label(c, "Before the status");
         const status = ui.div(c);
         defer status.end();
@@ -61,7 +77,7 @@ test "a menu, a dialog, an invalid field and a status are told apart, with their
     defer f.name.deinit();
     defer f.note.deinit();
     var t: ui.Tester = undefined;
-    try t.init(testing.allocator, .init(&f, Form.view), .{ .width = 320, .height = 300 });
+    try t.init(testing.allocator, .init(&f, Form.view), .{ .width = 320, .height = 400 });
     defer t.deinit();
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
@@ -69,7 +85,7 @@ test "a menu, a dialog, an invalid field and a status are told apart, with their
     var items: std.ArrayList(ui.access.Element) = .empty;
     try ui.access.tree(&t.ctx, arena.allocator(), &items);
     const e = items.items;
-    const roles = [_]ui.access.Role{ .menu_button, .menu, .menu_item, .menu, .menu_item_checkbox, .menu_item_radio, .dialog, .text_field, .complementary, .text_field, .static_text, .status };
+    const roles = [_]ui.access.Role{ .menu_button, .menu, .menu_item, .menu, .menu_item_checkbox, .menu_item_radio, .dialog, .text_field, .complementary, .text_field, .static_text, .main, .item_list, .list_item, .static_text, .static_text, .status };
     try testing.expectEqual(roles.len, e.len);
     for (e, roles) |element, role| try testing.expectEqual(role, element.role);
     try testing.expectEqual(true, e[0].expanded);
@@ -82,17 +98,20 @@ test "a menu, a dialog, an invalid field and a status are told apart, with their
     try testing.expect(e[7].invalid and !e[2].invalid);
     try testing.expectEqualStrings("A name is needed", e[7].hint);
     // Empty, it is there all the same and takes no caption for its text.
-    try testing.expectEqualStrings("", e[11].label);
-    try testing.expectEqualStrings("Before the status", e[10].label);
+    try testing.expectEqualStrings("", e[16].label);
+    try testing.expectEqualStrings("Before the status", e[15].label);
     try testing.expectEqual(e[8].id, e[9].container);
     try testing.expectEqualStrings("Name", e[7].placeholder);
     try testing.expectEqualStrings("Note", e[9].placeholder);
+    try testing.expectEqualStrings("Beside", e[10].label);
+    try testing.expectEqualStrings("", e[11].label);
+    for (12..15) |k| try testing.expectEqual(e[k - 1].id, e[k].container);
 
     f.said = "Saved";
     t.frame();
     items.clearRetainingCapacity();
     try ui.access.tree(&t.ctx, arena.allocator(), &items);
     try testing.expectEqual(roles.len, items.items.len);
-    try testing.expectEqualStrings("Saved", items.items[11].label);
-    try testing.expectEqual(e[11].id, items.items[11].id);
+    try testing.expectEqualStrings("Saved", items.items[16].label);
+    try testing.expectEqual(e[16].id, items.items[16].id);
 }

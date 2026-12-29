@@ -440,7 +440,7 @@ pub fn roleName(role: access.Role, header: bool) []const u8 {
         .checkbox, .switch_toggle => "AXCheckBox",
         .group => "AXGroup",
         .static_text => "AXStaticText",
-        .list => "AXList",
+        .list, .item_list => "AXList",
         .row => "AXRow",
         .image => "AXImage",
         .menu_button => "AXMenuButton",
@@ -451,7 +451,7 @@ pub fn roleName(role: access.Role, header: bool) []const u8 {
         .menu => "AXMenu",
         .combobox => "AXComboBox",
         .menu_item, .menu_item_checkbox, .menu_item_radio => "AXMenuItem",
-        .dialog, .complementary => "AXGroup",
+        .dialog, .complementary, .navigation, .main, .list_item => "AXGroup",
         .status, .alert => "AXStaticText",
     };
 }
@@ -467,6 +467,8 @@ fn elemSubrole(obj: objc.Object, _: objc.SEL) callconv(.c) ?objc.Object {
         .switch_toggle => objc.nsString("AXSwitch"),
         .tab => objc.nsString("AXTabButton"),
         .complementary => objc.nsString("AXLandmarkComplementary"),
+        .navigation => objc.nsString("AXLandmarkNavigation"),
+        .main => objc.nsString("AXLandmarkMain"),
         else => null,
     };
 }

@@ -194,8 +194,8 @@ pub fn controlType(role: access.Role) i32 {
         .text_field => ControlType.edit,
         .link => ControlType.hyperlink,
         .image => ControlType.image,
-        .row, .option => ControlType.list_item,
-        .list, .listbox => ControlType.list,
+        .row, .option, .list_item => ControlType.list_item,
+        .list, .listbox, .item_list => ControlType.list,
         .progress_indicator => ControlType.progress_bar,
         .radio_button => ControlType.radio_button,
         .slider => ControlType.slider,
@@ -205,12 +205,22 @@ pub fn controlType(role: access.Role) i32 {
         .combobox => ControlType.combobox,
         .menu_item, .menu_item_checkbox, .menu_item_radio => ControlType.menu_item,
         .splitter => ControlType.thumb,
-        .group, .popover, .dialog, .complementary => ControlType.group,
+        .group, .popover, .dialog, .complementary, .navigation, .main => ControlType.group,
     };
 }
 
-/// UIA's custom landmark, named by its localized type (as Chromium's `aside`).
-pub const custom_landmark: i32 = 80000;
+pub const Landmark = struct { type: i32, name: []const u8 };
+
+/// What UIA is told of a landmark. An aside is its custom one, named by its
+/// localized type (as Chromium's).
+pub fn landmark(role: access.Role) ?Landmark {
+    return switch (role) {
+        .complementary => .{ .type = 80000, .name = "complementary" },
+        .main => .{ .type = 80002, .name = "main" },
+        .navigation => .{ .type = 80003, .name = "navigation" },
+        else => null,
+    };
+}
 
 /// UIA has no placeholder: the help text says it where nothing else does.
 pub fn helpText(e: access.Element) []const u8 {

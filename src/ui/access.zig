@@ -28,7 +28,10 @@ pub const document = document_mod.publish;
 /// `list`, a listbox does not swallow what is inside it (`holdsElements`): its
 /// options (and any headings among them) are published as its children.
 /// `complementary` is a landmark beside the main content (a sidebar), and holds too.
-pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert, combobox, menu_item_checkbox, menu_item_radio, complementary };
+/// `navigation` and `main` are the other landmarks of a page. `item_list` is a
+/// list said as one, of `list_item`s; `list` only holds its contents (the web
+/// says it as a group). All four hold.
+pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert, combobox, menu_item_checkbox, menu_item_radio, complementary, navigation, main, item_list, list_item };
 
 pub const Item = struct {
     id: u64,
@@ -458,7 +461,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             // never its accessible name; when it has no placeholder, let a caption
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
-            if (label.len == 0 and !live and !unseen) label = takeCaption(out, vis);
+            if (label.len == 0 and !holds and !live and !unseen) label = takeCaption(out, vis);
             try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .placeholder = it.placeholder, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search, .href = it.href });
             // Only a published container is named: the rows of one clipped out
             // of view stand alone (or in the container around it).
@@ -510,7 +513,7 @@ fn relate(els: []Element, counts: *const std.AutoHashMapUnmanaged(u64, u32)) voi
 /// headings stay elements of their own, each naming it as its `container`.
 pub fn holdsElements(role: Role) bool {
     return switch (role) {
-        .list, .listbox, .menu, .dialog, .complementary => true,
+        .list, .listbox, .menu, .dialog, .complementary, .navigation, .main, .item_list, .list_item => true,
         else => false,
     };
 }
