@@ -67,8 +67,9 @@ pub const Item = struct {
     modal: bool = false,
     /// A text field that searches.
     search: bool = false,
-    /// Where a link leads. In the browser it is then a real link, which can be
-    /// opened in a new tab; a plain click still activates the box. Elsewhere unused.
+    /// Where a link or a menu item leads. In the browser it is then a real link,
+    /// which can be opened in a new tab; a plain click still activates the box.
+    /// A `javascript:` or `data:` address makes none. Elsewhere unused.
     href: []const u8 = "",
 };
 

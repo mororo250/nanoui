@@ -3,8 +3,16 @@ const button = new Set(["combobox", "button", "tab", "checkbox", "switch_toggle"
 const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", dialog: "dialog", status: "status", alert: "alert", combobox: "combobox" };
 const containers = new Set(["list", "listbox", "menu", "dialog"]);
 const liveRegions = new Set(["status", "alert"]);
+// Whether an item is to be a real link: a link or a menu item with an address
+// that leads to a page. Not to a script (`javascript:`, `data:`), as the
+// browser's own parser reads it, which drops leading spaces and control
+// characters, and tabs and line breaks anywhere.
+const linkable = item => {
+  if (!item.href || !item.enabled || (item.role !== "link" && item.role !== "menu_item")) return false;
+  try { return !["javascript:", "data:"].includes(new URL(item.href, document.baseURI).protocol); } catch { return false; }
+};
 const tagFor = (item, combobox) => item.role === "text_field" ? (item.password || combobox ? "input" : "textarea") :
-  containers.has(item.role) ? "div" : item.role === "link" && item.href && item.enabled ? "a" :
+  containers.has(item.role) ? "div" : linkable(item) ? "a" :
   button.has(item.role) ? "button" : "span";
 let nextProjection = 0;
 const isEditor = node => node?.tagName === "TEXTAREA" || node?.tagName === "INPUT";
@@ -141,6 +149,10 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
       node.style.cursor = "pointer";
       let pressed = false;
       node.addEventListener("pointerdown", () => { pressed = true; });
+      // A press's own click goes to the canvas, so the mark stays. A key or a
+      // screen reader's keystroke comes before the next click that counts:
+      // Firefox gives Return's a `detail` of 1.
+      node.addEventListener("keydown", () => { pressed = false; });
       node.addEventListener("click", e => {
         if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
         e.preventDefault();
