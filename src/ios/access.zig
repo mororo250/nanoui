@@ -250,8 +250,8 @@ fn toggleTrait() u64 {
 
 pub fn traitsOf(e: access.Element) u64 {
     var t: u64 = switch (e.role) {
-        .button, .menu_button, .menu_item, .combobox, .tab, .radio_button, .popover => UIAccessibilityTraitButton,
-        .checkbox, .switch_toggle => UIAccessibilityTraitButton | toggleTrait(),
+        .button, .menu_button, .menu_item, .menu_item_radio, .combobox, .tab, .radio_button, .popover => UIAccessibilityTraitButton,
+        .checkbox, .switch_toggle, .menu_item_checkbox => UIAccessibilityTraitButton | toggleTrait(),
         .link => UIAccessibilityTraitLink,
         .static_text, .progress_indicator, .status, .alert => UIAccessibilityTraitStaticText,
         .image => UIAccessibilityTraitImage,
@@ -261,7 +261,7 @@ pub fn traitsOf(e: access.Element) u64 {
     if (e.adjustable) t |= UIAccessibilityTraitAdjustable;
     if (e.header) t |= UIAccessibilityTraitHeader;
     const choice = switch (e.role) {
-        .tab, .radio_button, .button, .row, .option => true,
+        .tab, .radio_button, .menu_item_radio, .button, .row, .option => true,
         else => false,
     };
     if (e.selected and choice) t |= UIAccessibilityTraitSelected;

@@ -24,6 +24,16 @@ const Form = struct {
             ui.access.describe(c, item.index, .{ .role = .menu_item, .label = "Save" });
         }
         {
+            const menu = ui.div(c).column().w(120);
+            defer menu.end();
+            ui.access.describe(c, menu.index, .{ .role = .menu, .label = "View menu" });
+            for ([_]ui.access.Role{ .menu_item_checkbox, .menu_item_radio }, [_][]const u8{ "Map", "Compact" }) |role, label| {
+                const item = ui.div(c).size(120, 24).control();
+                defer item.end();
+                ui.access.describe(c, item.index, .{ .role = role, .label = label, .selected = role == .menu_item_radio });
+            }
+        }
+        {
             const dialog = ui.div(c).column().w(200);
             defer dialog.end();
             ui.access.describe(c, dialog.index, .{ .role = .dialog, .label = "Discard changes" });
@@ -51,24 +61,27 @@ test "a menu, a dialog, an invalid field and a status are told apart, with their
     var items: std.ArrayList(ui.access.Element) = .empty;
     try ui.access.tree(&t.ctx, arena.allocator(), &items);
     const e = items.items;
-    const roles = [_]ui.access.Role{ .menu_button, .menu, .menu_item, .dialog, .text_field, .static_text, .status };
+    const roles = [_]ui.access.Role{ .menu_button, .menu, .menu_item, .menu, .menu_item_checkbox, .menu_item_radio, .dialog, .text_field, .static_text, .status };
     try testing.expectEqual(roles.len, e.len);
     for (e, roles) |element, role| try testing.expectEqual(role, element.role);
     try testing.expectEqual(true, e[0].expanded);
     try testing.expectEqual(null, e[2].expanded);
     try testing.expectEqual(e[1].id, e[2].container);
     try testing.expectEqual(e[3].id, e[4].container);
-    try testing.expect(e[4].invalid and !e[2].invalid);
-    try testing.expectEqualStrings("A name is needed", e[4].hint);
+    try testing.expectEqual(e[3].id, e[5].container);
+    try testing.expect(!e[4].selected and e[5].selected);
+    try testing.expectEqual(e[6].id, e[7].container);
+    try testing.expect(e[7].invalid and !e[2].invalid);
+    try testing.expectEqualStrings("A name is needed", e[7].hint);
     // Empty, it is there all the same and takes no caption for its text.
-    try testing.expectEqualStrings("", e[6].label);
-    try testing.expectEqualStrings("Before the status", e[5].label);
+    try testing.expectEqualStrings("", e[9].label);
+    try testing.expectEqualStrings("Before the status", e[8].label);
 
     f.said = "Saved";
     t.frame();
     items.clearRetainingCapacity();
     try ui.access.tree(&t.ctx, arena.allocator(), &items);
     try testing.expectEqual(roles.len, items.items.len);
-    try testing.expectEqualStrings("Saved", items.items[6].label);
-    try testing.expectEqual(e[6].id, items.items[6].id);
+    try testing.expectEqualStrings("Saved", items.items[9].label);
+    try testing.expectEqual(e[9].id, items.items[9].id);
 }

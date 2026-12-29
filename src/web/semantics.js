@@ -1,6 +1,6 @@
 // DOM projection of the current Zig frame. The canvas owns layout and paint.
-const button = new Set(["combobox", "button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "menu_item", "link"]);
-const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", dialog: "dialog", status: "status", alert: "alert", combobox: "combobox" };
+const button = new Set(["combobox", "button", "tab", "checkbox", "switch_toggle", "radio_button", "row", "option", "menu_button", "menu_item", "menu_item_checkbox", "menu_item_radio", "link"]);
+const roles = { checkbox: "checkbox", switch_toggle: "switch", radio_button: "radio", tab: "tab", option: "option", link: "link", menu_button: "button", progress_indicator: "progressbar", menu: "menu", menu_item: "menuitem", menu_item_checkbox: "menuitemcheckbox", menu_item_radio: "menuitemradio", dialog: "dialog", status: "status", alert: "alert", combobox: "combobox" };
 const containers = new Set(["list", "listbox", "menu", "dialog"]);
 const liveRegions = new Set(["status", "alert"]);
 // Whether an item is to be a real link: a link or a menu item with an address
@@ -342,7 +342,7 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
             const value = String(item.progress_percent);
             if (node.getAttribute("aria-valuenow") !== value) node.setAttribute("aria-valuenow", value);
           } else node.removeAttribute("aria-valuenow");
-          const checked = ["checkbox", "switch_toggle", "radio_button"].includes(item.role);
+          const checked = ["checkbox", "switch_toggle", "radio_button", "menu_item_checkbox", "menu_item_radio"].includes(item.role);
           const selectable = item.role === "tab" || item.role === "option";
           if (checked) node.setAttribute("aria-checked", String(item.selected));
           else node.removeAttribute("aria-checked");

@@ -47,6 +47,11 @@ export async function checkRolesAndCursor(browser, url, errors) {
   const menu = layer.getByRole('menu', { name: 'File' });
   await menu.waitFor();
   assert.equal(await opener.getAttribute('aria-expanded'), 'true');
+  const wrap = menu.getByRole('menuitemcheckbox', { name: 'Wrap' });
+  assert.equal(await wrap.getAttribute('aria-checked'), 'false');
+  assert.equal(await menu.getByRole('menuitemradio', { name: 'Sans' }).getAttribute('aria-checked'), 'true');
+  await wrap.press('Enter');
+  await page.waitForFunction(node => node.getAttribute('aria-checked') === 'true', await wrap.elementHandle());
   await menu.getByRole('menuitem', { name: 'Save' }).press('Enter');
   await menu.waitFor({ state: 'detached' });
   await page.waitForFunction(node => node.textContent === 'Saved', region);

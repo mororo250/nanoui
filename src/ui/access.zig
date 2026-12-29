@@ -21,12 +21,13 @@ pub const Document = document_mod.Document;
 pub const Paragraph = document_mod.Paragraph;
 pub const document = document_mod.publish;
 
-/// `menu` holds `menu_item`s and `dialog` what a dialog shows. `status` and
+/// `menu` holds `menu_item`s, the checked ones as `menu_item_checkbox` or
+/// `menu_item_radio` (`selected` is the check), and `dialog` what a dialog shows. `status` and
 /// `alert` are live text: a change of what is inside them is read out.
 /// `listbox` holds a picker's results and `option` is one of them. Like a
 /// `list`, a listbox does not swallow what is inside it (`holdsElements`): its
 /// options (and any headings among them) are published as its children.
-pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert, combobox };
+pub const Role = enum { button, tab, text_field, splitter, slider, checkbox, switch_toggle, radio_button, group, static_text, list, row, image, menu_button, popover, link, listbox, option, progress_indicator, menu, menu_item, dialog, status, alert, combobox, menu_item_checkbox, menu_item_radio };
 
 pub const Item = struct {
     id: u64,

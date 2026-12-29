@@ -446,7 +446,7 @@ pub fn roleName(role: access.Role, header: bool) []const u8 {
         .option => "AXRow",
         .menu => "AXMenu",
         .combobox => "AXComboBox",
-        .menu_item => "AXMenuItem",
+        .menu_item, .menu_item_checkbox, .menu_item_radio => "AXMenuItem",
         .dialog => "AXGroup",
         .status, .alert => "AXStaticText",
     };
@@ -479,7 +479,7 @@ fn elemValue(obj: objc.Object, _: objc.SEL) callconv(.c) ?objc.Object {
     }
     if (p.value.len > 0) return objc.nsString(p.value);
     return switch (p.role) {
-        .checkbox, .switch_toggle, .tab, .radio_button => objc.msg(objc.Object, objc.class("NSNumber"), "numberWithBool:", .{if (p.selected) objc.YES else objc.NO}),
+        .checkbox, .switch_toggle, .tab, .radio_button, .menu_item_checkbox, .menu_item_radio => objc.msg(objc.Object, objc.class("NSNumber"), "numberWithBool:", .{if (p.selected) objc.YES else objc.NO}),
         .text_field => objc.nsString(""),
         else => null,
     };

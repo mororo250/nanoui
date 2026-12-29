@@ -201,7 +201,7 @@ pub fn controlType(role: access.Role) i32 {
         .static_text, .status, .alert => ControlType.text,
         .menu => ControlType.menu,
         .combobox => ControlType.combobox,
-        .menu_item => ControlType.menu_item,
+        .menu_item, .menu_item_checkbox, .menu_item_radio => ControlType.menu_item,
         .splitter => ControlType.thumb,
         .group, .popover, .dialog => ControlType.group,
     };
@@ -222,7 +222,7 @@ pub fn supportsInvoke(role: access.Role) bool {
 }
 
 pub fn supportsToggle(role: access.Role) bool {
-    return role == .checkbox or role == .switch_toggle;
+    return role == .checkbox or role == .switch_toggle or role == .menu_item_checkbox;
 }
 
 pub fn supportsValue(e: access.Element) bool {
@@ -244,7 +244,7 @@ pub fn supportsSelection(role: access.Role) bool {
 
 pub fn supportsSelectionItem(role: access.Role) bool {
     return switch (role) {
-        .option, .tab, .radio_button => true,
+        .option, .tab, .radio_button, .menu_item_radio => true,
         else => false,
     };
 }
@@ -482,4 +482,12 @@ test "UIA text pattern 2 goes with the text pattern and caret positions take UIA
     try testing.expectEqual(@as(i32, 0), caretPosition(.unknown));
     try testing.expectEqual(@as(i32, 1), caretPosition(.end_of_line));
     try testing.expectEqual(@as(i32, 2), caretPosition(.beginning_of_line));
+}
+
+test "UIA checks a menu item by toggle, and picks one of a group by selection" {
+    for ([_]access.Role{ .menu_item_checkbox, .menu_item_radio }) |role| {
+        try testing.expectEqual(ControlType.menu_item, controlType(role));
+        try testing.expectEqual(role == .menu_item_checkbox, supportsToggle(role));
+        try testing.expectEqual(role == .menu_item_radio, supportsSelectionItem(role));
+    }
 }

@@ -189,7 +189,7 @@ export fn nanoui_web_access(id: u64, activate: bool) void {
         if (item.id != id or !item.enabled) continue;
         switch (item.role) {
             .text_field => if (activate) return,
-            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .combobox, .link => {},
+            .button, .tab, .checkbox, .switch_toggle, .radio_button, .row, .option, .menu_button, .menu_item, .menu_item_checkbox, .menu_item_radio, .combobox, .link => {},
             else => return,
         }
         if (activate) {

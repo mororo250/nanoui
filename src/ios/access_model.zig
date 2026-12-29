@@ -10,7 +10,7 @@ pub fn valueOf(e: access.Element) []const u8 {
     if (e.value.len > 0) return e.value;
     return switch (e.role) {
         .switch_toggle => if (e.selected) "on" else "off",
-        .checkbox => if (e.selected) "checked" else "not checked",
+        .checkbox, .menu_item_checkbox => if (e.selected) "checked" else "not checked",
         else => "",
     };
 }
@@ -129,4 +129,11 @@ test "iOS accessibility projection covers text fields, text areas, disabled fiel
     disabled_subject.enabled = false;
     try testing.expect(defaultHint(disabled_subject) == null);
     try testing.expect(!isEditable(disabled_subject));
+}
+
+test "iOS reads out the check of a menu item" {
+    var item: access.Element = .{ .id = 1, .role = .menu_item_checkbox, .label = "Map", .rect = .{} };
+    try std.testing.expectEqualStrings("not checked", valueOf(item));
+    item.selected = true;
+    try std.testing.expectEqualStrings("checked", valueOf(item));
 }

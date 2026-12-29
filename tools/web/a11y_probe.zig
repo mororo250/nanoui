@@ -9,6 +9,7 @@ const State = struct {
     name: ui.TextBuffer = .{},
     open: bool = false,
     saved: bool = false,
+    wrap: bool = false,
 
     fn view(s: *State, c: *ui.Context) void {
         const root = ui.div(c).column().sizeFull().p(20).gap(8);
@@ -43,6 +44,22 @@ const State = struct {
         const list = ui.div(c).column().w(120);
         defer list.end();
         ui.access.describe(c, list.index, .{ .role = .menu, .label = "File" });
+        {
+            const wrap = ui.div(c).h(24).control();
+            defer wrap.end();
+            ui.label(c, "Wrap");
+            ui.access.describe(c, wrap.index, .{ .role = .menu_item_checkbox, .label = "Wrap", .selected = s.wrap });
+            if (c.interact(wrap.index, .{ .focusable = true }).clicked) {
+                s.wrap = !s.wrap;
+                c.changed = true;
+            }
+        }
+        {
+            const sans = ui.div(c).h(24).control();
+            defer sans.end();
+            ui.label(c, "Sans");
+            ui.access.describe(c, sans.index, .{ .role = .menu_item_radio, .label = "Sans", .selected = true });
+        }
         const item = ui.div(c).h(24).control();
         defer item.end();
         ui.label(c, "Save");
