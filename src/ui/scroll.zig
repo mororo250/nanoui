@@ -440,7 +440,11 @@ pub fn revealCaret(c: *Context, bottom: f32) bool {
         i = @intCast(k);
         break;
     };
-    while (i != none) : (i = c.nodes.items[i].parent) {
+    var below = i;
+    while (i != none and !pinned(c, below)) : ({
+        below = i;
+        i = c.nodes.items[i].parent;
+    }) {
         const n = c.nodes.items[i];
         if (!n.style.scroll) continue;
         const max = c.scroll_max.get(n.id) orelse 0;
@@ -470,8 +474,15 @@ pub fn revealFocus(c: *Context) bool {
     return reveal(c, c.focus);
 }
 
+/// Whether box `index` is placed from the window's corner (`Style.fixed`):
+/// scrolling what is around it doesn't move it, or anything in it.
+fn pinned(c: *const Context, index: u32) bool {
+    const st = c.nodes.items[index].style;
+    return st.absolute and st.fixed;
+}
+
 /// Scrolls the boxes around `id` until it is inside them, as far as they
-/// go. True when one scrolled: draw another frame.
+/// go, and no further out than a `fixed` box it is in. True when one scrolled: draw another frame.
 pub fn reveal(c: *Context, id: u64) bool {
     var i: u32 = none;
     for (c.nodes.items, 0..) |n, k| if (n.id == id) {
@@ -481,8 +492,12 @@ pub fn reveal(c: *Context, id: u64) bool {
     if (i == none) return false;
     var r = c.nodes.items[i].rect;
     var scrolled = false;
+    var below = i;
     i = c.nodes.items[i].parent;
-    while (i != none and i < c.nodes.items.len) : (i = c.nodes.items[i].parent) {
+    while (i != none and i < c.nodes.items.len and !pinned(c, below)) : ({
+        below = i;
+        i = c.nodes.items[i].parent;
+    }) {
         const n = c.nodes.items[i];
         if (n.style.scroll_x) {
             // The next layout keeps it within the content.

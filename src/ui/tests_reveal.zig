@@ -56,3 +56,48 @@ test "a control scrolled out of view is published, and the keyboard scrolls to i
         try testing.expectEqual(full, shown.rect.h);
     }
 }
+
+const Popup = struct {
+    page: u64 = 0,
+    list: u64 = 0,
+    rows: [names.len]u64 = undefined,
+
+    fn view(s: *Popup, c: *ui.Context) void {
+        s.page = ui.scrollBox(c, .{ .width = .fill, .height = .{ .px = 200 } }, "page");
+        defer ui.end(c);
+        const above = ui.div(c).h(150);
+        above.end();
+        {
+            // Below the page's own box, whatever the page has scrolled.
+            _ = c.open(.{ .absolute = true, .fixed = true, .layer = 1, .offset = .{ .x = 40, .y = 260 } }, "popup");
+            defer c.end();
+            s.list = ui.scrollBox(c, .{ .width = .{ .px = 100 }, .height = .{ .px = 60 } }, "options");
+            defer ui.end(c);
+            for (names, &s.rows) |name, *id| {
+                const box = ui.div(c).size(100, 30).control();
+                defer box.end();
+                ui.label(c, name);
+                id.* = c.interact(box.index, .{ .focusable = true }).id;
+            }
+        }
+        const below = ui.div(c).h(600);
+        below.end();
+    }
+};
+
+test "the keyboard in a fixed panel scrolls the panel's list, not the page behind it" {
+    var s: Popup = .{};
+    var t: ui.Tester = undefined;
+    try t.init(testing.allocator, .init(&s, Popup.view), .{ .width = 320, .height = 400 });
+    defer t.deinit();
+    ui.setScrollOffset(&t.ctx, s.page, .y, 100);
+    t.settle(0.1);
+    // The first row, in the list's view, and the last, which is not.
+    t.ctx.focus_indicated = true;
+    for ([_]usize{ 0, names.len - 1 }) |row| {
+        t.ctx.focusId(s.rows[row]);
+        t.settle(0.1);
+        try testing.expectEqual(@as(f32, 100), ui.scrollOffset(&t.ctx, s.page, .y));
+    }
+    try testing.expectEqual(@as(f32, 240), ui.scrollOffset(&t.ctx, s.list, .y));
+}
