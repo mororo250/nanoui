@@ -113,6 +113,7 @@ test "the OpenGL renderer draws what the CPU renderer draws" {
     try colorsMatchWhole(false);
     try ordersOnce(false);
     try directMatchesCopied();
+    try halfPixels(false);
 }
 
 test "the OpenGL ES renderer draws what the CPU renderer draws" {
@@ -123,6 +124,7 @@ test "the OpenGL ES renderer draws what the CPU renderer draws" {
     try quickMatchesWhole(true);
     try colorsMatchWhole(true);
     try ordersOnce(true);
+    try halfPixels(true);
 }
 
 /// Stands in for the driver's texture, to tell what goes up into it.
@@ -392,6 +394,51 @@ fn directMatchesCopied() !void {
         if (instances.len == 2) try testing.expectEqualSlices(u8, &.{ 255, 0, 0, 255 }, shots[1][(35 * 80 + 30) * 4 ..][0..4]);
         try testing.expectEqualSlices(u8, &.{ 51, 102, 153, 255 }, shots[1][0..4]);
     }
+}
+
+/// Upright sides and clips that run through pixels' middles: the same pixels
+/// as the CPU renderer's, one instance at a time. A box's or triangle's level
+/// side through them is left out: OpenGL, drawing upside down, holds the
+/// bottom one, where Metal, Direct3D and the CPU renderer hold the top one.
+fn halfPixels(es: bool) !void {
+    const red = [4]f32{ 1, 0, 0, 1 };
+    var r = if (es) try Renderer.initEs() else try Renderer.init();
+    defer r.deinit();
+    var wrong: usize = 0;
+    for ([_]bool{ false, true }) |batched| {
+        if (batched) try r.batch();
+        for ([_]f32{ 1, 2 }) |scale| {
+            const h = 0.5 / scale;
+            const cases = [_]gpu.Instance{
+                .{ .rect = .{ 1 + h, 1, 3, 3 }, .color = red },
+                .{ .rect = .{ 0, 0, 8, 8 }, .color = red, .clip = .{ 1 + h, 2 + h, 4 + h, 5 + h } },
+                .{ .rect = .{ 1 + h, 0, 8, 4 }, .color = red, .uv = .{ 1 + h, 0, 8, 0 }, .border_color = .{ 1 + h, 4, 0, 0 }, .kind = gpu.Kind.triangle },
+                .{ .rect = .{ 0, 0, 4 + h, 4 }, .color = red, .uv = .{ 4 + h, 0, 4 + h, 4 }, .border_color = .{ 0, 0, 0, 0 }, .kind = gpu.Kind.triangle },
+            };
+            for (cases, 0..) |one, n| {
+                r.draw(&.{one}, .{ .w = 12, .h = 12 }, scale, .black, 0, 0);
+                const ours = try r.read(testing.allocator);
+                defer ours.deinit(testing.allocator);
+                const cpu = try testing.allocator.alignedAlloc(u8, .@"4", ours.bytes.len);
+                defer testing.allocator.free(cpu);
+                raster.draw(.{ .bytes = cpu, .width = ours.width, .height = ours.height }, &.{one}, .{ .pixels = &.{}, .size = 0 }, .{}, scale, .black);
+                // A pixel half covered may round either way.
+                for (cpu, ours.bytes) |a, b| {
+                    if (@max(a, b) - @min(a, b) > 1) break;
+                } else continue;
+                wrong += 1;
+                std.debug.print("OpenGL{s} vs CPU, case {d} at {d}, batched {}\n", .{ if (es) " ES" else "", n, scale, batched });
+                for (0..ours.height) |y| {
+                    for (0..ours.width) |x| {
+                        const at = (y * ours.width + x) * 4 + 2;
+                        std.debug.print("{c}", .{@as(u8, if (cpu[at] != 0 and ours.bytes[at] != 0) '#' else if (cpu[at] != 0) 'c' else if (ours.bytes[at] != 0) 'g' else '.')});
+                    }
+                    std.debug.print("\n", .{});
+                }
+            }
+        }
+    }
+    try testing.expectEqual(@as(usize, 0), wrong);
 }
 
 /// The scenes, drawn by both renderers.

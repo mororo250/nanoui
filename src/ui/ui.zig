@@ -496,6 +496,7 @@ test {
     }
     _ = @import("raster.zig");
     _ = @import("spin_pulse.zig");
+    _ = @import("tests_half_pixels.zig");
     _ = @import("tests_raster.zig");
     _ = @import("tests_spin_pulse.zig");
     _ = @import("tests_raster_groups.zig");

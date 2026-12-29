@@ -258,18 +258,17 @@ pub fn bounds(out: gpu.Pixels, i: *const gpu.Instance, scale: f32) ?[4]usize {
             ry1 = @max(ry1, ty);
         }
     }
-    const x0 = @max(rx0, i.clip[0]);
-    const y0 = @max(ry0, i.clip[1]);
-    const x1 = @min(rx1, i.clip[2]);
-    const y1 = @min(ry1, i.clip[3]);
-    if (x1 <= x0 or y1 <= y0) return null;
+    const c = i.clip;
+    if (@min(rx1, c[2]) <= @max(rx0, c[0]) or @min(ry1, c[3]) <= @max(ry0, c[1])) return null;
     const w: f32 = @floatFromInt(out.width);
     const h: f32 = @floatFromInt(out.height);
-    // A pixel is drawn when its center is inside, as the GPU rasterizes.
-    const px0 = std.math.clamp(@round(x0 * scale), 0, w);
-    const py0 = std.math.clamp(@round(y0 * scale), 0, h);
-    const px1 = std.math.clamp(@round(x1 * scale), 0, w);
-    const py1 = std.math.clamp(@round(y1 * scale), 0, h);
+    // A pixel is drawn when its center is inside, as the GPU rasterizes: on
+    // the shape's left or top side, not its right or bottom one, and on any
+    // side of the clip, which the shaders' `discard` keeps.
+    const px0 = std.math.clamp(@ceil(@max(rx0, c[0]) * scale - 0.5), 0, w);
+    const py0 = std.math.clamp(@ceil(@max(ry0, c[1]) * scale - 0.5), 0, h);
+    const px1 = std.math.clamp(@min(@ceil(rx1 * scale - 0.5), @floor(c[2] * scale - 0.5) + 1), 0, w);
+    const py1 = std.math.clamp(@min(@ceil(ry1 * scale - 0.5), @floor(c[3] * scale - 0.5) + 1), 0, h);
     if (px1 <= px0 or py1 <= py0) return null;
     return .{ @intFromFloat(px0), @intFromFloat(py0), @intFromFloat(px1), @intFromFloat(py1) };
 }
