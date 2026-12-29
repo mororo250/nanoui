@@ -21,7 +21,7 @@ pub fn get(manual_redirect: bool, caller_cookies: bool) objc.Object {
 
 fn make(manual_redirect: bool, caller_cookies: bool) objc.Object {
     const kind = objc.class("NSURLSessionConfiguration");
-    // Ephemeral: nothing of it is written to disk.
+    // With `caller_cookies`, ephemeral: nothing of it is written to disk.
     const config = if (caller_cookies)
         objc.msg(objc.Object, kind, "ephemeralSessionConfiguration", .{})
     else

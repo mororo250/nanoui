@@ -19,6 +19,7 @@ const builtin = @import("builtin");
 const apple = builtin.os.tag == .macos or builtin.os.tag == .ios;
 const objc = if (apple) @import("objc.zig") else struct {};
 const portable = @import("http_portable.zig");
+const set_cookie = @import("http_set_cookie.zig");
 const sessions = if (apple) @import("http_session.zig") else struct {};
 
 pub const Header = struct { name: []const u8, value: []const u8 };
@@ -50,9 +51,8 @@ pub const Response = struct {
     err: []const u8 = "",
     /// The answer's headers, their names in lower case; as the body, valid
     /// until the callback returns. On Apple's systems repeated headers come
-    /// folded into one, `Set-Cookie` too (its values joined by ", "), and
-    /// cookies are the system's to keep unless the request had
-    /// `caller_cookies`.
+    /// folded into one and cookies are the system's to keep, unless the request
+    /// had `caller_cookies`: each `Set-Cookie` is then a header of its own.
     headers: []const Header = &.{},
     /// Where the answer came from: the URL asked for, or where its redirects
     /// led, which is what a page's relative links resolve against.
@@ -133,7 +133,7 @@ fn fillAppleAnswer(gpa: std.mem.Allocator, p: *Answer, data: ?objc.Object, respo
             for (0..objc.msg(objc.NSUInteger, names, "count", .{})) |i| {
                 const name = objc.msg(objc.Object, names, "objectAtIndex:", .{@as(objc.NSUInteger, i)});
                 const value = objc.msg(?objc.Object, fields, "objectForKey:", .{name});
-                p.addHeader(gpa, objc.fromNSString(name), objc.fromNSString(value)) catch break;
+                p.addJoined(gpa, objc.fromNSString(name), objc.fromNSString(value)) catch break;
             }
         } else p.status = 200; // A `data:` address has no HTTP in it, as on the portable path.
         if (objc.msg(?objc.Object, res, "URL", .{})) |u|
@@ -165,6 +165,7 @@ fn fillAppleAnswer(gpa: std.mem.Allocator, p: *Answer, data: ?objc.Object, respo
 /// background worker threads without requiring `/etc/ssl/cert.pem` or the main queue.
 pub fn send(gpa: std.mem.Allocator, req: Request) OwnedResponse {
     var out: OwnedResponse = .{ .gpa = gpa };
+    out.answer.split_cookies = req.caller_cookies;
     if (!apple) {
         portable.sendSync(gpa, req, &out.answer);
         return out;
@@ -204,6 +205,7 @@ pub fn fetch(gpa: std.mem.Allocator, req: Request, ctx: anytype, comptime done: 
     const P = Pending(@TypeOf(ctx), done);
     const p = gpa.create(P) catch return done(ctx, .{ .status = 0, .body = "", .err = "out of memory" });
     p.* = .{ .gpa = gpa, .ctx = ctx };
+    p.answer.split_cookies = req.caller_cookies;
     if (!apple) return portable.fetch(gpa, req, &p.answer, p, P.deliverC) catch {
         p.answer.err = "out of memory";
         P.deliver(p);
@@ -232,6 +234,15 @@ pub const Answer = struct {
     /// Names in lower case, and every string, owned by the allocator.
     headers: std.ArrayList(Header) = .empty,
     url: []const u8 = "",
+    /// The request had `caller_cookies`: a joined `Set-Cookie` is taken apart.
+    split_cookies: bool = false,
+
+    /// `addHeader` for a system that joins repeated headers into one.
+    fn addJoined(a: *Answer, gpa: std.mem.Allocator, name: []const u8, value: []const u8) !void {
+        if (!a.split_cookies or !std.ascii.eqlIgnoreCase(name, "set-cookie")) return a.addHeader(gpa, name, value);
+        var cookies: set_cookie.Iterator = .{ .rest = value };
+        while (cookies.next()) |cookie| try a.addHeader(gpa, name, cookie);
+    }
 
     pub fn addHeader(a: *Answer, gpa: std.mem.Allocator, name: []const u8, value: []const u8) !void {
         const n = try std.ascii.allocLowerString(gpa, name);
@@ -288,6 +299,7 @@ test {
     _ = portable;
     _ = @import("http_url.zig");
     _ = @import("http_options_test.zig");
+    _ = set_cookie;
 }
 
 test "a request is answered on the main thread, its body copied" {
