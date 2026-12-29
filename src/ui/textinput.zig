@@ -81,7 +81,14 @@ pub const Queue = struct {
         q.edit.anchor = f.anchor;
         q.edit.marked = f.marked;
         var r: textfield.Result = .{};
-        const visual = if (f.area) |area|
+        // A multiline text field's rows are known until an edit moves them.
+        const rows = if (f.area == null and q.pending == null and c.focused_multiline) f.lines else null;
+        const on_row = rows != null and op == .command and switch (op.command) {
+            .move_line_start, .move_line_end, .select_line_start, .select_line_end => true,
+            else => false,
+        };
+        if (on_row) textarea.lineCommand(c, &q.text, &q.edit, rows.?.lines, op.command, &r);
+        const visual = on_row or if (f.area) |area|
             op == .command and textarea.visualCommand(c, &q.text, &q.edit, area.style, area.width, op.command, &r)
         else
             false;

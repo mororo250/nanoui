@@ -14,14 +14,33 @@ const Context = ctx_mod.Context;
 
 /// The command a key with its modifiers means: Control or Option works a
 /// word at a time (←, →, Delete, Backspace), Shift extends the selection.
-/// Null for the keys the field reads itself (↑ ↓ Home End Tab Return
-/// Escape).
+/// Null for the keys the field reads itself (↑ ↓ Tab Return Escape; Home and
+/// End are `edgeCommand`'s).
 pub fn commandOf(k: ctx_mod.Key, shift: bool, word: bool) ?ctx_mod.Command {
     return switch (k) {
         .backspace => if (word) .delete_word_backward else .delete_backward,
         .delete => if (word) .delete_word_forward else .delete_forward,
         .left => if (word) (if (shift) .select_word_left else .move_word_left) else (if (shift) .select_left else .move_left),
         .right => if (word) (if (shift) .select_word_right else .move_word_right) else (if (shift) .select_right else .move_right),
+        else => null,
+    };
+}
+
+/// Home and End, and with Command the arrows, as on the Mac: to the edge of
+/// the caret's line, or (Control, or Command with ↑ and ↓) of the text. Shift
+/// selects there. Null for every other key.
+pub fn edgeCommand(k: ctx_mod.Key, shift: bool, ctrl: bool, cmd: bool) ?ctx_mod.Command {
+    const line_start: ctx_mod.Command = if (shift) .select_line_start else .move_line_start;
+    const line_end: ctx_mod.Command = if (shift) .select_line_end else .move_line_end;
+    const doc_start: ctx_mod.Command = if (shift) .select_doc_start else .move_doc_start;
+    const doc_end: ctx_mod.Command = if (shift) .select_doc_end else .move_doc_end;
+    return switch (k) {
+        .home => if (ctrl) doc_start else line_start,
+        .end => if (ctrl) doc_end else line_end,
+        .left => if (cmd) line_start else null,
+        .right => if (cmd) line_end else null,
+        .up => if (cmd) doc_start else null,
+        .down => if (cmd) doc_end else null,
         else => null,
     };
 }
@@ -47,17 +66,21 @@ pub fn handle(c: *Context, f: Field) void {
     if (c.input.chars.len > 0 and !f.text_taken) tf.apply(f.buffer, e, .{ .insert = c.input.chars }, f.opts, c.clipboard, f.result);
     if (f.key_taken) return;
     const k = c.input.key orelse return;
+    if (edgeCommand(k, c.input.shift, c.input.ctrl, c.input.cmd)) |cmd| {
+        if (!f.multi or !tf.rowCommand(c, f.buffer, e, f.opts, f.style, f.wrap_w, cmd, f.result))
+            tf.apply(f.buffer, e, .{ .command = cmd }, f.opts, c.clipboard, f.result);
+        return;
+    }
     if (commandOf(k, c.input.shift, c.input.ctrl or c.input.alt)) |cmd| {
         tf.apply(f.buffer, e, .{ .command = cmd }, f.opts, c.clipboard, f.result);
         return;
     }
     switch (k) {
         .up, .down => if (f.multi) {
-            e.caret = lines_mod.vertical(c, f.buffer.text(), f.style, lines_mod.layout(c, f.buffer.text(), f.style, f.wrap_w), e.caret, if (k == .up) -1 else 1);
+            e.caret = lines_mod.vertical(c, f.buffer.text(), f.style, lines_mod.layout(c, f.buffer.text(), f.style, f.wrap_w), e, if (k == .up) -1 else 1);
+            e.wrap_end = null;
             if (!c.input.shift) e.anchor = e.caret;
         } else tf.apply(f.buffer, e, .{ .command = if (k == .up) .move_line_start else .move_line_end }, f.opts, c.clipboard, f.result),
-        .home => tf.apply(f.buffer, e, .{ .command = .move_line_start }, f.opts, c.clipboard, f.result),
-        .end => tf.apply(f.buffer, e, .{ .command = .move_line_end }, f.opts, c.clipboard, f.result),
         .tab => c.focusCycle(c.input.shift),
         .enter => if (f.multi and (c.input.shift or c.input.alt)) {
             tf.apply(f.buffer, e, .{ .command = .insert_line_break }, f.opts, c.clipboard, f.result);

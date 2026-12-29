@@ -66,6 +66,21 @@ pub fn lineOf(lines: []const Line, at: usize) usize {
     return k;
 }
 
+/// The line the caret of `e` is drawn on: at a soft wrap, the one before when
+/// it got there as that line's end (`EditState.wrap_end`).
+pub fn caretRow(lines: []const Line, e: *const EditState) usize {
+    const row = lineOf(lines, e.caret);
+    if (e.wrap_end == e.caret and row > 0 and lines[row].start == e.caret and lines[row - 1].stop == e.caret) return row - 1;
+    return row;
+}
+
+/// A caret placed on row `row` stays on that row: at the end of a
+/// soft-wrapped row it is that row's end, not the next row's start.
+pub fn keepOnRow(lines: []const Line, row: usize, e: *EditState) void {
+    const i = @min(row, lines.len - 1);
+    if (e.caret == lines[i].stop and i + 1 < lines.len and lines[i + 1].start == e.caret) e.wrap_end = e.caret;
+}
+
 /// The caret's x in its line. A line's `end` leaves its trailing spaces out
 /// (nothing of them is drawn), but the caret can sit among and after them, up
 /// to `stop`: measure through them to it. Measured in the whole line, as it
@@ -81,11 +96,11 @@ pub fn indexAt(c: *Context, s: []const u8, style: types.TextStyle, l: Line, x: f
     return l.start + c.text.indexAt(s[l.start..l.end], style, x);
 }
 
-/// Where the caret goes a line up (`dir` -1) or down (1), keeping its x;
+/// Where the caret of `e` goes a line up (`dir` -1) or down (1), keeping its x;
 /// before the first line, the text's start; past the last, its end.
-pub fn vertical(c: *Context, s: []const u8, style: types.TextStyle, lines: []const Line, at: usize, dir: i2) usize {
-    const k = lineOf(lines, at);
-    const x = caretX(c, s, style, lines[k], at);
+pub fn vertical(c: *Context, s: []const u8, style: types.TextStyle, lines: []const Line, e: *const EditState, dir: i2) usize {
+    const k = caretRow(lines, e);
+    const x = caretX(c, s, style, lines[k], e.caret);
     if (dir < 0) return if (k == 0) 0 else indexAt(c, s, style, lines[k - 1], x);
     return if (k + 1 >= lines.len) s.len else indexAt(c, s, style, lines[k + 1], x);
 }
@@ -132,7 +147,7 @@ pub const Drawn = struct {
 pub fn draw(c: *Context, id: u64, s: []const u8, e: *EditState, style: types.TextStyle, lines: []const Line, view_h: f32, focused: bool, follow: bool, block: bool, caret_shown: bool, placeholder: []const u8, placeholder_color: types.Color, suggestion: []const u8, caret: Caret, caret_color: types.Color, misspellings: []const @import("text_services.zig").ByteRange, view_w: ?f32) Drawn {
     const th = c.theme;
     const lh = c.text.lineHeight(style);
-    const k = lineOf(lines, e.caret);
+    const k = caretRow(lines, e);
     const cx = caretX(c, s, style, lines[k], e.caret);
     const cy = @as(f32, @floatFromInt(k)) * lh;
     if (focused and follow) {

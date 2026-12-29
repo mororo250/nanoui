@@ -12,6 +12,7 @@ const ctx_mod = @import("context.zig");
 const lines_mod = @import("textfield_lines.zig");
 const keys = @import("textfield_keys.zig");
 /// The command a key with its modifiers means (`textfield_keys.zig`).
+pub const edgeCommand = keys.edgeCommand;
 pub const commandOf = keys.commandOf;
 pub const Caret = lines_mod.Caret;
 const Context = ctx_mod.Context;
@@ -121,6 +122,19 @@ pub fn filtered(filter: *const fn (u21) ?u21, t: []const u8, out: []u8) []const 
     return out[0..n];
 }
 
+/// A multiline field's commands to a line's start or end, on its rows as drawn
+/// (`textarea.lineCommand`). False for every other command, and for End taking
+/// the suggestion.
+pub fn rowCommand(c: *Context, buffer: *TextBuffer, e: *EditState, opts: Options, style: types.TextStyle, wrap_w: f32, cmd: ctx_mod.Command, result: *Result) bool {
+    switch (cmd) {
+        .move_line_start, .move_line_end, .select_line_start, .select_line_end => {},
+        else => return false,
+    }
+    if (cmd == .move_line_end and opts.suggestion.len > 0 and e.caret == buffer.text().len) return false;
+    @import("textarea.zig").lineCommand(c, buffer, e, lines_mod.layout(c, buffer.text(), style, wrap_w), cmd, result);
+    return true;
+}
+
 /// Applies one text input operation to the buffer and its editing state.
 pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Options, clip: ctx_mod.Clipboard, result: *Result) void {
     const password = opts.password;
@@ -136,12 +150,15 @@ pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Optio
         result.accepted = n > 0;
         return;
     }
+    if (op != .unmark and !(op == .command and op.command == .copy)) e.wrap_end = null;
     const lo = @min(e.caret, e.anchor);
     const hi = @max(e.caret, e.anchor);
     // A line's start and end: the text's, or in a multiline field the
-    // caret's line's (between newlines).
-    const line_start = if (opts.multiline) keymap.lineStart(s, e.caret) else 0;
-    const line_end = if (opts.multiline) keymap.lineEnd(s, e.caret) else s.len;
+    // caret's line's (between newlines). A password's words and lines are its
+    // own: every command by word, line or paragraph goes to the text's edge.
+    const lined = opts.multiline and !password;
+    const line_start = if (lined) keymap.lineStart(s, e.caret) else 0;
+    const line_end = if (lined) keymap.lineEnd(s, e.caret) else s.len;
     switch (op) {
         .insert => |t_in| {
             var fbuf: [1024]u8 = undefined;
@@ -187,9 +204,9 @@ pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Optio
                     const range = if (hi > lo)
                         [2]usize{ lower, upper }
                     else if (cmd == .delete_word_backward)
-                        [2]usize{ prevWord(s, upper), upper }
+                        [2]usize{ if (password) 0 else prevWord(s, upper), upper }
                     else
-                        [2]usize{ lower, nextWord(s, lower) };
+                        [2]usize{ lower, if (password) s.len else nextWord(s, lower) };
                     if (range[0] == range[1]) return;
                     buffer.remove(range[0], range[1]);
                     collapse(e, range[0]);
@@ -246,8 +263,8 @@ pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Optio
                 },
                 .move_left => collapse(e, if (hi > lo) lo else prevBoundary(s, e.caret)),
                 .move_right => collapse(e, if (hi > lo) hi else nextBoundary(s, e.caret)),
-                .move_word_left => collapse(e, prevWord(s, e.caret)),
-                .move_word_right => collapse(e, nextWord(s, e.caret)),
+                .move_word_left => collapse(e, if (password) 0 else prevWord(s, e.caret)),
+                .move_word_right => collapse(e, if (password) s.len else nextWord(s, e.caret)),
                 .move_line_start => collapse(e, line_start),
                 .move_line_end => collapse(e, line_end),
                 // A multiline field moves between lines itself (textField).
@@ -257,8 +274,8 @@ pub fn apply(buffer: *TextBuffer, e: *EditState, op: ctx_mod.TextOp, opts: Optio
                 .select_down => e.caret = s.len,
                 .select_left => e.caret = prevBoundary(s, e.caret),
                 .select_right => e.caret = nextBoundary(s, e.caret),
-                .select_word_left => e.caret = prevWord(s, e.caret),
-                .select_word_right => e.caret = nextWord(s, e.caret),
+                .select_word_left => e.caret = if (password) 0 else prevWord(s, e.caret),
+                .select_word_right => e.caret = if (password) s.len else nextWord(s, e.caret),
                 .select_line_start => e.caret = line_start,
                 .select_line_end => e.caret = line_end,
                 .move_paragraph_start => collapse(e, keymap.lineStart(s, lo)),
@@ -402,7 +419,15 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
                     const idx = textedit.pointerIndex(c, shownOf(c, buffer.text(), opts.password), style, local_x, word);
                     break :blk if (opts.password) lines_mod.byteOfCodepoint(buffer.text(), idx / 3) else idx;
                 };
+                if (pressed) e.wrap_end = null;
                 if (pressed) textedit.pointerSelect(c, e, buffer.text(), at, multi) else textedit.pointerDrag(c, e, buffer.text(), at, multi);
+                // A double click would show where a password's words are.
+                if (opts.password and c.select_granularity != .char) {
+                    c.select_granularity = .line;
+                    c.select_origin = .{ 0, buffer.text().len };
+                    e.anchor = 0;
+                    e.caret = buffer.text().len;
+                }
             }
             if (!c.input.down) e.selecting = false;
         }
@@ -418,10 +443,12 @@ pub fn textField(c: *Context, buffer: *TextBuffer, opts: Options) Result {
                 .insert_newline => if (c.input.shift) {
                     op = .{ .command = .insert_line_break };
                 },
+                .move_line_start, .move_line_end, .select_line_start, .select_line_end => if (rowCommand(c, buffer, e, opts, style, wrap_w, op.command, &result)) continue,
                 .move_up, .move_down, .select_up, .select_down => {
                     const cmd = op.command;
-                    const at = lines_mod.vertical(c, buffer.text(), style, lines_mod.layout(c, buffer.text(), style, wrap_w), e.caret, if (cmd == .move_up or cmd == .select_up) -1 else 1);
+                    const at = lines_mod.vertical(c, buffer.text(), style, lines_mod.layout(c, buffer.text(), style, wrap_w), e, if (cmd == .move_up or cmd == .select_up) -1 else 1);
                     e.caret = at;
+                    e.wrap_end = null;
                     if (cmd == .move_up or cmd == .move_down) e.anchor = at;
                     e.marked = null;
                     continue;

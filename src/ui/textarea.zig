@@ -42,6 +42,8 @@ const Line = lines_mod.Line;
 /// field and `access_range` measure them.
 const lineAt = lines_mod.lineOf;
 const caretX = lines_mod.caretX;
+const caretLine = lines_mod.caretRow;
+const keepOnRow = lines_mod.keepOnRow;
 
 /// The visual lines of `s` in `w` points: each paragraph wrapped.
 fn linesOf(c: *Context, s: []const u8, style: types.TextStyle, w: f32) []const Line {
@@ -73,19 +75,6 @@ fn indexOn(c: *Context, s: []const u8, style: types.TextStyle, lines: []const Li
     return l.start + c.text.indexAt(s[l.start..l.end], style, x);
 }
 
-fn caretLine(lines: []const Line, e: *const EditState) usize {
-    const row = lineAt(lines, e.caret);
-    if (e.wrap_end == e.caret and row > 0 and lines[row].start == e.caret and lines[row - 1].end == e.caret) return row - 1;
-    return row;
-}
-
-/// A caret placed on row `row` stays on that row: at the end of a
-/// soft-wrapped row it is that row's end, not the next row's start.
-fn keepOnRow(lines: []const Line, row: usize, e: *EditState) void {
-    const i = @min(row, lines.len - 1);
-    if (e.caret == lines[i].end and i + 1 < lines.len and lines[i + 1].start == e.caret) e.wrap_end = e.caret;
-}
-
 fn resetNavigation(e: *EditState) void {
     e.vertical_goal = null;
     e.wrap_end = null;
@@ -115,14 +104,15 @@ fn vertical(c: *Context, s: []const u8, style: types.TextStyle, w: f32, e: *Edit
 
 const Command = @import("input.zig").Command;
 
-fn lineCommand(c: *Context, buffer: *tf.TextBuffer, e: *EditState, style: types.TextStyle, w: f32, cmd: Command, result: *tf.Result) void {
+/// A command to the start or end of the caret's row of `lines`, the rows as
+/// drawn. A multiline text field's too.
+pub fn lineCommand(c: *Context, buffer: *tf.TextBuffer, e: *EditState, lines: []const Line, cmd: Command, result: *tf.Result) void {
     const s = buffer.text();
-    const lines = linesOf(c, s, style, w);
     if (lines.len == 0) return;
     const row = caretLine(lines, e);
     const line = lines[row];
-    const wrapped = row + 1 < lines.len and lines[row + 1].start == line.end;
-    var end = line.end;
+    const wrapped = row + 1 < lines.len and lines[row + 1].start == line.stop;
+    var end = line.stop;
     if (wrapped) while (end > line.start and (s[end - 1] == ' ' or s[end - 1] == '\t')) {
         end -= 1;
     };
@@ -136,7 +126,7 @@ fn lineCommand(c: *Context, buffer: *tf.TextBuffer, e: *EditState, style: types.
             } else {
                 // `deleteToEndOfLine:` at a hard break deletes its newline.
                 // `deleteToBeginningOfLine:` stops at the line/paragraph start.
-                const hard_break = toward_end and e.caret == line.end and e.caret < s.len and s[e.caret] == '\n';
+                const hard_break = toward_end and e.caret == line.stop and e.caret < s.len and s[e.caret] == '\n';
                 if (!hard_break) return;
             }
         }
@@ -157,7 +147,7 @@ pub fn visualCommand(c: *Context, buffer: *tf.TextBuffer, e: *EditState, style: 
             vertical(c, buffer.text(), style, width, e, cmd == .move_down or cmd == .select_down, cmd == .select_up or cmd == .select_down);
         },
         .move_line_start, .move_line_end, .select_line_start, .select_line_end, .delete_to_line_start, .delete_to_line_end => {
-            lineCommand(c, buffer, e, style, width, cmd, result);
+            lineCommand(c, buffer, e, linesOf(c, buffer.text(), style, width), cmd, result);
         },
         else => return false,
     }
@@ -340,27 +330,21 @@ pub fn textArea(c: *Context, buffer: *tf.TextBuffer, opts: AreaOptions) tf.Resul
             tf.apply(buffer, e, .{ .insert = c.input.chars }, field, c.clipboard, &result);
         }
         if (!took_undo) if (c.input.key) |k| {
-            if (k != .up and k != .down and k != .home and k != .end) resetNavigation(e);
-            // Control (Option, as on the Mac) with ←, →, Delete and
-            // Backspace works a word at a time (`tf.commandOf`).
-            if (tf.commandOf(k, c.input.shift, c.input.ctrl or c.input.alt)) |cmd| {
+            const edge = tf.edgeCommand(k, c.input.shift, c.input.ctrl, c.input.cmd);
+            // A line's edge is read from the row the caret is on: kept.
+            if (edge == null and k != .up and k != .down) resetNavigation(e);
+            if (edge) |cmd| switch (cmd) {
+                .move_line_start, .move_line_end, .select_line_start, .select_line_end => lineCommand(c, buffer, e, linesOf(c, buffer.text(), style, w), cmd, &result),
+                else => {
+                    resetNavigation(e);
+                    tf.apply(buffer, e, .{ .command = cmd }, field, c.clipboard, &result);
+                },
+            } else if (tf.commandOf(k, c.input.shift, c.input.ctrl or c.input.alt)) |cmd| {
+                // Control (Option, as on the Mac) with ←, →, Delete and
+                // Backspace works a word at a time (`tf.commandOf`).
                 tf.apply(buffer, e, .{ .command = cmd }, field, c.clipboard, &result);
             } else switch (k) {
                 .up, .down => vertical(c, buffer.text(), style, w, e, k == .down, c.input.shift),
-                .home, .end => if (c.input.ctrl) {
-                    const cmd: Command = if (k == .home)
-                        (if (c.input.shift) .select_doc_start else .move_doc_start)
-                    else
-                        (if (c.input.shift) .select_doc_end else .move_doc_end);
-                    resetNavigation(e);
-                    tf.apply(buffer, e, .{ .command = cmd }, field, c.clipboard, &result);
-                } else {
-                    const cmd: Command = if (k == .home)
-                        (if (c.input.shift) .select_line_start else .move_line_start)
-                    else
-                        (if (c.input.shift) .select_line_end else .move_line_end);
-                    lineCommand(c, buffer, e, style, w, cmd, &result);
-                },
                 .enter => if (newline) tf.apply(buffer, e, .{ .insert = "\n" }, field, c.clipboard, &result) else {
                     result.submitted = true;
                 },
