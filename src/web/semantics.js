@@ -323,10 +323,11 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
           if (item.modal) node.setAttribute("aria-modal", "true");
           else node.removeAttribute("aria-modal");
           // 4. a combobox shows its value; a search field says what it is for.
-          if (item.role === "combobox") {
-            if (node.textContent !== item.value) node.textContent = item.value;
-            node.setAttribute("aria-haspopup", "listbox");
-          }
+          if (item.role === "combobox" && node.textContent !== item.value) node.textContent = item.value;
+          // What the element opens.
+          const popup = item.role === "combobox" ? "listbox" : item.role === "menu_button" ? "menu" : null;
+          if (popup) node.setAttribute("aria-haspopup", popup);
+          else node.removeAttribute("aria-haspopup");
           if (item.search) node.setAttribute("role", "searchbox");
           if (item.invalid) node.setAttribute("aria-invalid", "true");
           else node.removeAttribute("aria-invalid");

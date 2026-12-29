@@ -54,6 +54,27 @@ async function checkPlacement(page) {
   assert.deepEqual(asked, { publish: 1, relayout: 1, top: 49 });
 }
 
+// An element says what it opens, and stops saying it when its role changes.
+async function checkPopups(page) {
+  const said = await page.evaluate(async () => {
+    const { createSemantics } = await import('./semantics.js');
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const layer = createSemantics(canvas, () => {}, undefined, () => 1n);
+    const rect = { x: 0, y: 0, w: 8, h: 8 };
+    const publish = role => {
+      layer.publish(JSON.stringify({ items: [{ id: '1', role, label: 'opener', enabled: true, rect }] }));
+      const node = layer.root.querySelector('[aria-label="opener"]');
+      return [node.getAttribute('role'), node.getAttribute('aria-haspopup')];
+    };
+    const roles = ['menu_button', 'button', 'combobox'].map(publish);
+    layer.destroy();
+    canvas.remove();
+    return roles;
+  });
+  assert.deepEqual(said, [['button', 'menu'], [null, null], ['combobox', 'listbox']]);
+}
+
 export async function checkSemantics(browser, url, errors) {
   {
     const context = await browser.newContext({ viewport: { width: 960, height: 960 } });
@@ -98,6 +119,7 @@ export async function checkSemantics(browser, url, errors) {
     assert.deepEqual(entries, ['你', 'x', '你', 'x'], 'a field takes composed text once, a password too');
     await checkAccents(context, page);
     await checkPlacement(page);
+    await checkPopups(page);
     await password.focus();
     await page.keyboard.type('s3cr3t');
     const copied = await page.evaluate(() => {

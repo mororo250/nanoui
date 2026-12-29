@@ -31,6 +31,40 @@ export async function checkPinchCurve(browser, url, errors) {
   await context.close();
 }
 
+// Return and Space on a focused button or link are the browser's: they press or
+// follow it. With Ctrl or Meta, Return on a button is the app's and presses nothing.
+export async function checkButtonChords(browser, url, errors) {
+  const context = await browser.newContext({ viewport: { width: 400, height: 300 } });
+  const page = await context.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(url);
+  await page.evaluate(async () => {
+    const { bindInput } = await import('./input.js');
+    document.body.innerHTML = '<canvas></canvas><div><button>press</button><a href="#there">there</a></div>';
+    const [canvas, semantics] = document.body.children;
+    window.seen = [];
+    window.clicks = 0;
+    semantics.children[0].onclick = () => window.clicks++;
+    const none = () => {};
+    bindInput(canvas, {
+      pointer: none, pinch: none, wheel: none, resize: none,
+      key: (kind, code, mods) => { if (kind === 0 && code === 13) window.seen.push(mods); },
+    }, { keyboard: () => true, keyTargets: [canvas, semantics] });
+  });
+  // The keys that reached the app, by their modifiers, and the button's presses.
+  const press = async (selector, key) => {
+    await page.locator(selector).focus();
+    await page.keyboard.press(key);
+    return page.evaluate(() => ({ app: window.seen.splice(0), clicks: window.clicks }));
+  };
+  assert.deepEqual(await press('button', 'Control+Enter'), { app: [2], clicks: 0 }, 'Ctrl+Return on a button');
+  assert.deepEqual(await press('button', 'Meta+Enter'), { app: [8], clicks: 0 }, 'Meta+Return on a button');
+  assert.deepEqual(await press('button', 'Enter'), { app: [], clicks: 1 }, 'Return on a button');
+  assert.deepEqual(await press('button', 'Space'), { app: [], clicks: 2 }, 'Space on a button');
+  assert.deepEqual(await press('a', 'Control+Enter'), { app: [], clicks: 2 }, 'Ctrl+Return on a link');
+  await context.close();
+}
+
 // A finger that lifts after 500 ms held still is the secondary button's press:
 // not sooner, not once it has dragged or met a second finger, and not on a field
 // or a link, whose long press is the browser's. A drag after a rest still drags.

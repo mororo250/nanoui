@@ -49,8 +49,10 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
       }
       if (e.defaultPrevented || e.isComposing || !keyboard(e)) return;
       // Return presses a focused button or follows a link; Space does not follow one.
+      // With Ctrl or Meta, Return on a button is the app's shortcut: the button is not pressed.
       const { tagName } = e.target;
-      if ((tagName === "BUTTON" && (e.key === "Enter" || e.key === " ") || tagName === "A" && e.key === "Enter") &&
+      const chord = (e.ctrlKey && !altGraph(e)) || e.metaKey;
+      if ((tagName === "BUTTON" && (e.key === "Enter" && !chord || e.key === " ") || tagName === "A" && e.key === "Enter") &&
           !pending?.()) return;
       const editing = keyTargets.some(t => t && t !== canvas && t.contains?.(e.target)) &&
         (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT");

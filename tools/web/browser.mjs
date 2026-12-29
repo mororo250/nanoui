@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 import { checkGalleryKeyboard } from './gallery_keyboard.mjs';
-import { checkLongPress, checkPinchCurve } from './input_browser.mjs';
+import { checkButtonChords, checkLongPress, checkPinchCurve } from './input_browser.mjs';
 import { checkRolesAndCursor } from './a11y_browser.mjs';
 import { checkDialog } from './dialog_browser.mjs';
 import { checkLink } from './link_browser.mjs';
@@ -207,6 +207,7 @@ try {
   await checkWebGL(browser, host.url, errors);
   await checkSemantics(browser, host.url, errors);
   await checkPinchCurve(browser, host.url, errors);
+  await checkButtonChords(browser, host.url, errors);
   await checkLongPress(browser, host.url, errors);
   await checkRolesAndCursor(browser, host.url, errors);
   await checkDialog(browser, host.url, errors);
