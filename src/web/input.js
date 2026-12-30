@@ -133,7 +133,7 @@ export function bindInput(canvas, sink, { keyboard, keyTargets = [canvas], scale
       }
       // Focus inside the gesture: iOS shows its keyboard only then. A touch
       // focuses on release so a scroll does not close the editor.
-      if (keyboard && (kind === 1 ? e.pointerType !== "touch" : kind === 2 && e.pointerType === "touch" && !touches.scrolled()))
+      if (keyboard && (kind === 1 ? e.pointerType !== "touch" : kind === 2 && e.pointerType === "touch" && !touches.gestured()))
         (focusAt?.(x, y) ?? canvas).focus({ preventScroll: true });
       // A link and a field keep the long press the browser has for them.
       if (e.pointerType === "touch") touches.event(kind, e.pointerId, x, y, e.currentTarget === links || !!focusAt?.(x, y));
@@ -229,6 +229,8 @@ function touchInput(pointer, pinch, { scroller, scrollBox }) {
   const contacts = new Map();
   let dragging = false;
   let multi = false;
+  // The finger has gone too far from where it came down to be a tap.
+  let wandered = false;
   // The finger has stayed long enough for its lift to ask for the menu, if it
   // never drags: a drag after a rest is a drag.
   let held = false;
@@ -314,6 +316,7 @@ function touchInput(pointer, pinch, { scroller, scrollBox }) {
     if (kind === 0) {
       contact.x = x;
       contact.y = y;
+      wandered ||= Math.hypot(x - contact.startX, y - contact.startY) >= scrollSlop;
       if (multi) {
         const next = measure();
         if (next && baseline && next.distance >= 1 && baseline.distance >= 1)
@@ -345,12 +348,14 @@ function touchInput(pointer, pinch, { scroller, scrollBox }) {
     if (contacts.size === 0) {
       dragging = false;
       multi = false;
+      wandered = false;
       stopper = false;
     }
   }
 
-  // Whether the lift of this finger ends a scroll or stops one: it focuses nothing.
-  const scrolled = () => !!scrolling || stopper && !dragging;
+  // Whether the lift of this finger ends a drag, a scroll or a pinch, or stops
+  // a fling: it is no tap, and focuses nothing.
+  const gestured = () => !!scrolling || multi || wandered || stopper && !dragging;
 
-  return { active: () => contacts.size > 0, event, scrolled, stop };
+  return { active: () => contacts.size > 0, event, gestured, stop };
 }
