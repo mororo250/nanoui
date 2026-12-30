@@ -595,3 +595,60 @@ test "file choosers are modal for their owner and cancel when it closes" {
 test {
     _ = @import("window_timer.zig");
 }
+
+test "the middle button presses and releases, one press at a time, and a function key passes a focused field" {
+    const Probe = struct {
+        buf: ui.TextBuffer = .{},
+        middle: u32 = 0,
+        clicked: u32 = 0,
+        context: u32 = 0,
+        found: u32 = 0,
+        back: u32 = 0,
+
+        fn view(self: *@This(), c: *ui.Context) void {
+            if (c.shortcut(.{ .key = ui.Shortcut.f(3) })) self.found += 1;
+            if (c.shortcut(.{ .key = ui.Shortcut.f(3), .shift = true })) self.back += 1;
+            const i = c.open(.{ .width = .{ .px = 100 }, .height = .{ .px = 40 } }, null);
+            const it = c.interact(i, .{});
+            c.end();
+            if (it.middle_clicked) self.middle += 1;
+            if (it.clicked) self.clicked += 1;
+            if (it.secondary_clicked) self.context += 1;
+            _ = ui.textField(c, &self.buf, .{});
+        }
+    };
+    const surface = @import("surface.zig");
+    const app = try makeApp(testing.allocator);
+    defer app.destroy();
+    var p: Probe = .{};
+    defer p.buf.deinit();
+    const win = try app.newWindow(.{ .visible = false, .content = .{ .view = .init(&p, Probe.view) } });
+    const s = win.surface.?;
+    s.size = .{ .w = 300, .h = 150 };
+    s.frame();
+    s.pointerAt(20, 15, 0);
+    const one: surface.Click = .{ .count = 1, .double = false };
+
+    try testing.expect(surface.buttonDown(s, 2, 0, one));
+    try testing.expect(s.ctx.input.down and s.ctx.input.button == .middle);
+    // The left button during a middle drag is not a second press.
+    _ = surface.buttonDown(s, 1, gtk.button2_mask, one);
+    _ = surface.buttonUp(s, 1);
+    try testing.expect(s.ctx.input.down and s.ctx.input.button == .middle);
+    _ = surface.buttonUp(s, 2);
+    try testing.expectEqual(.{ false, 1, 0 }, .{ s.ctx.input.down, p.middle, p.clicked });
+    // The left's press after it is the left's.
+    _ = surface.buttonDown(s, 1, 0, one);
+    _ = surface.buttonUp(s, 1);
+    try testing.expectEqual(.{ 1, 1 }, .{ p.middle, p.clicked });
+    _ = surface.buttonDown(s, 3, 0, one);
+    try testing.expectEqual(1, p.context);
+    try testing.expect(!surface.buttonDown(s, 8, 0, one));
+
+    p.buf.focus();
+    s.frame();
+    try testing.expect(s.ctx.focused_text != null);
+    try testing.expect(surface.keyPress(s, 0xffc0, 0, null)); // F3
+    try testing.expect(surface.keyPress(s, 0xffc0, gtk.shift_mask, null));
+    try testing.expectEqual(.{ 1, 1 }, .{ p.found, p.back });
+}

@@ -241,6 +241,7 @@ pub const Api4 = struct {
     gtk_drawing_area_set_draw_func: *const fn (area: *Widget, func: DrawFn, data: ?*anyopaque, destroy: ?*anyopaque) callconv(.c) void,
     gtk_gesture_click_new: *const fn () callconv(.c) *anyopaque,
     gtk_gesture_single_set_button: *const fn (gesture: *anyopaque, button: c_uint) callconv(.c) void,
+    gtk_gesture_single_get_current_button: *const fn (gesture: *anyopaque) callconv(.c) c_uint,
     gtk_event_controller_motion_new: *const fn () callconv(.c) *anyopaque,
     gtk_event_controller_scroll_new: *const fn (flags: c_uint) callconv(.c) *anyopaque,
     gtk_event_controller_key_new: *const fn () callconv(.c) *anyopaque,
@@ -554,6 +555,7 @@ pub const smooth_scroll_mask = 1 << 23;
 // Modifier state.
 pub const shift_mask = 1 << 0;
 pub const button1_mask = 1 << 8;
+pub const button2_mask = 1 << 9;
 pub const control_mask = 1 << 2;
 pub const alt_mask = 1 << 3;
 pub const super_mask = 1 << 26;

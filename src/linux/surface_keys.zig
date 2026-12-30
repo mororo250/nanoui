@@ -153,11 +153,14 @@ pub fn keyPress(s: *Surface, keyval: c_uint, state: c_uint, e: ?*gtk.Event) bool
         .enter => ui.Shortcut.enter,
         .page_up => ui.Shortcut.page_up,
         .page_down => ui.Shortcut.page_down,
+        .f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12 => shortcutKey(keyval),
         else => null,
     } else null;
     const cp: u21 = @intCast(g.gdk_keyval_to_unicode(keyval));
     const base: u21 = special orelse if (cp < 128) std.ascii.toLower(@intCast(cp)) else cp;
-    const bound = base != 0 and (ctrl or alt or (special != null and (base == ui.Shortcut.up or base == ui.Shortcut.down or base == ui.Shortcut.page_up or base == ui.Shortcut.page_down or base == ui.Shortcut.tab or base == ui.Shortcut.escape)));
+    // A function key types nothing, so a field never keeps it from the view.
+    const function = keyval >= 0xffbe and keyval <= 0xffc9;
+    const bound = base != 0 and (ctrl or alt or function or (special != null and (base == ui.Shortcut.up or base == ui.Shortcut.down or base == ui.Shortcut.page_up or base == ui.Shortcut.page_down or base == ui.Shortcut.tab or base == ui.Shortcut.escape)));
     // With no text field focused every key is offered, as on macOS. GTK 4's
     // printable keys were already, on the way down (`offerPrintable`).
     const name = shortcutKey(keyval);

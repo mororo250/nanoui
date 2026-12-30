@@ -23,6 +23,8 @@ const keys_side = @import("surface_keys.zig");
 const theme_side = @import("surface_theme.zig");
 const ctx_mod = @import("../ui/context.zig");
 const clock = @import("../ui/clock.zig");
+const input = @import("../ui/input.zig");
+const pointer_press = @import("../ui/pointer_press.zig");
 const next_frame = @import("../ui/next_frame.zig");
 const Theme = @import("../ui/theme.zig").Theme;
 const Context = ctx_mod.Context;
@@ -407,40 +409,72 @@ fn onPress(w: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_int 
     g.gtk_widget_grab_focus(w);
     var button: c_uint = 0;
     _ = gtk.v3.gdk_event_get_button(e, &button);
-    if (button == 3) {
-        _ = s.setMouse(e);
-        s.ctx.updateHot();
-        s.ctx.secondaryDown();
-        s.frame();
-        return 1;
-    }
-    if (button != 1) return 0;
-    _ = s.setMouse(e);
+    const state = s.setMouse(e);
     var count: c_uint = 1;
     _ = gtk.v3.gdk_event_get_click_count(e, &count);
     const kind = gtk.api.gdk_event_get_event_type(e);
-    s.ctx.input.click_count = count;
-    if (titlebar.press(s, kind == gtk.double_press)) return 1;
     // GTK sends a press for each click and then one more for a double
     // or triple click: that one only tells the count.
-    if (kind == gtk.double_press or kind == gtk.triple_press) {
-        s.ctx.input.pressed = true;
-        s.frame();
-        return 1;
-    }
-    s.ctx.pointerDown();
-    s.frame();
-    return 1;
+    const again = kind == gtk.double_press or kind == gtk.triple_press;
+    return @intFromBool(buttonDown(s, button, state, .{ .count = count, .double = kind == gtk.double_press, .told = again }));
 }
 
 fn onRelease(_: *gtk.Widget, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_int {
     const s = of(data);
     var button: c_uint = 0;
     _ = gtk.v3.gdk_event_get_button(e, &button);
-    if (button != 1) return 0;
     _ = s.setMouse(e);
-    released(s);
-    return 1;
+    return @intFromBool(buttonUp(s, button));
+}
+
+/// GDK's button numbers that a view hears of: 1, 2 and 3.
+fn buttonOf(number: c_uint) ?input.Button {
+    return switch (number) {
+        1 => .left,
+        2 => .middle,
+        3 => .right,
+        else => null,
+    };
+}
+
+pub const Click = struct {
+    count: c_uint,
+    /// A double click, which a title bar the app draws zooms on.
+    double: bool,
+    /// GTK 3's extra event for a double or triple click: the press is in.
+    told: bool = false,
+};
+
+/// GDK's button `number` went down where the pointer is; `state` has the
+/// buttons held before it. False for a button no view hears of.
+pub fn buttonDown(s: *Surface, number: c_uint, state: c_uint, click: Click) bool {
+    const button = buttonOf(number) orelse return false;
+    if (button == .right) {
+        s.ctx.updateHot();
+        s.ctx.secondaryDown();
+        s.frame();
+        return true;
+    }
+    // One press at a time, as on macOS and Windows.
+    const held: pointer_press.Held = .{ .left = state & gtk.button1_mask != 0, .middle = state & gtk.button2_mask != 0 };
+    if (!pointer_press.starts(&s.ctx.input, button, held)) return true;
+    s.ctx.input.button = button;
+    s.ctx.input.click_count = click.count;
+    if (button == .left and titlebar.press(s, click.double)) return true;
+    if (click.told) s.ctx.input.pressed = true else s.ctx.pointerDown();
+    s.frame();
+    return true;
+}
+
+/// GDK's button `number` came up: it ends the press only if that is its own.
+pub fn buttonUp(s: *Surface, number: c_uint) bool {
+    const button = buttonOf(number) orelse return false;
+    // A right press is over in the frame that saw it.
+    if (button == .right) return true;
+    // A title bar's press is the left's and never `down`.
+    const own = if (button == .left) s.ctx.input.button == .left else pointer_press.ends(&s.ctx.input, button);
+    if (own) released(s);
+    return true;
 }
 
 pub fn released(s: *Surface) void {
