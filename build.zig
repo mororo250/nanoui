@@ -30,6 +30,8 @@ pub fn build(b: *std.Build) void {
     // An app's tests lend every Tester one renderer and text system (`ui.TesterShared`).
     options.addOption(bool, "tester_shares_caches", b.option(bool, "tester-shares-caches", "Lend every Tester in a test binary one renderer and text system, kept warm (tests only)") orelse false);
     options.addOption(bool, "webgl", b.option(bool, "webgl", "Build the WebGL2 renderer into browser apps, for browsers without WebGPU (about 270 KB of WASM)") orelse false);
+    const bundled_http = b.option(bool, "bundled-http", "Send nanoui.http's requests with http-zig on Linux, Windows and Android (default true); false if the app sets nanoui.http.sender") orelse true;
+    options.addOption(bool, "bundled_http", bundled_http);
 
     const os = target.result.os.tag;
     // Zig finds the native SDK. Cross builds can name one or use Xcode's.
@@ -131,7 +133,7 @@ pub fn build(b: *std.Build) void {
     }
     // Elsewhere GTK is loaded when the app starts (dlopen): nothing to link.
     // HTTP there is http-zig's (nanoui.http), fetched only for those targets.
-    if (os != .macos and os != .ios and os != .wasi) {
+    if (bundled_http and os != .macos and os != .ios and os != .wasi) {
         if (b.lazyDependency("http_zig", .{ .target = target, .optimize = optimize })) |d| nanoui.addImport("http_zig", d.module("http_zig"));
     }
 

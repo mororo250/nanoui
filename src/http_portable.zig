@@ -302,7 +302,11 @@ fn send(io: Io, job: *Job) anyerror!void {
     while (true) : (hops += 1) {
         const u = try parseUrl(url);
         const hop: Hop = .{ .url = url, .u = u, .method = method, .body = body, .private = private };
-        if (std.mem.eql(u8, u.scheme, "http")) try sendPlain(io, job, hop) else try sendTls(io, job, hop);
+        if (http.sender) |custom| {
+            try sendCustom(io, job, hop, custom);
+        } else if (!bundled) {
+            return error.NoHttpSender;
+        } else if (std.mem.eql(u8, u.scheme, "http")) try sendPlain(io, job, hop) else try sendTls(io, job, hop);
         if (job.manual_redirect) break;
         const location = redirectTo(job.answer.*) orelse break;
         if (hops == max_redirects) return error.TooManyRedirects;
@@ -336,6 +340,26 @@ fn sent(job: *const Job, i: usize, hop: Hop) bool {
     if (hop.private) return true;
     return !std.mem.eql(u8, job.names[i], "authorization") and !std.mem.eql(u8, job.names[i], "cookie");
 }
+
+/// The hop through the app's sender (`http.sender`).
+fn sendCustom(io: Io, job: *Job, hop: Hop, custom: http.Sender) anyerror!void {
+    var headers: std.ArrayList(http.Header) = .empty;
+    defer headers.deinit(job.gpa);
+    for (job.names, job.values, 0..) |n, v, i| if (sent(job, i, hop)) try headers.append(job.gpa, .{ .name = n, .value = v });
+    try custom(job.gpa, io, .{
+        .url = hop.url,
+        .method = hop.method,
+        .headers = headers.items,
+        .body = hop.body,
+        .timeout = @as(f64, @floatFromInt(job.timeout_ms)) / 1000,
+        .manual_redirect = true,
+        .caller_cookies = true,
+    }, job.answer);
+}
+
+/// Built with NanoUI's own client (`-Dbundled-http`; the browser's checks,
+/// which make their own options, have no say).
+const bundled = !@hasDecl(@import("build_options"), "bundled_http") or @import("build_options").bundled_http;
 
 /// Linux, Windows and Android: Apple's systems come here only in this file's tests.
 const has_tls = builtin.os.tag != .macos and builtin.os.tag != .ios;

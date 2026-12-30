@@ -11,6 +11,9 @@
 //!         s.window.redraw();
 //!     }
 //!
+//! An app may send with an HTTP client of its own there (`sender`), and build
+//! with `-Dbundled-http=false` to leave http-zig out.
+//!
 //! Redirects are followed everywhere, unless a request asks for none;
 //! `Response.url` says where they led and `Response.headers` what the server
 //! said. In a browser there is no backend: every request fails.
@@ -64,6 +67,21 @@ pub const Response = struct {
         return null;
     }
 };
+
+/// Sends one request, on a thread that is not the main one (or `send`'s
+/// caller's), in place of NanoUI's client. `req` is a single hop: its header
+/// names are in lower case, redirects are NanoUI's to follow, and the sender
+/// follows none, adds no cookie and keeps none. It fills `answer`'s `status`,
+/// `body` (owned by `gpa`) and headers (`Answer.addHeader`, one call for each
+/// `Set-Cookie`); NanoUI fills `url`. An error becomes status 0 with its name
+/// in `err`. `req.timeout` is NanoUI's: it cancels `io`'s operations when it
+/// passes, and the sender must then return.
+pub const Sender = *const fn (gpa: std.mem.Allocator, io: std.Io, req: Request, answer: *Answer) anyerror!void;
+
+/// The app's sender, on Linux, Windows and Android (Apple's systems keep
+/// their own client). Set it before the first request. With
+/// `-Dbundled-http=false` there is no other, and without one a request fails.
+pub var sender: ?Sender = null;
 
 /// A `data:` URL's bytes, owned by `gpa`.
 pub const decodeData = portable.decodeData;

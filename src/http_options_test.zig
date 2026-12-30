@@ -7,6 +7,7 @@ const http = @import("http.zig");
 const portable = @import("http_portable.zig");
 
 const apple = builtin.os.tag == .macos or builtin.os.tag == .ios;
+const bundled = @import("build_options").bundled_http;
 
 /// Answers every request with `status`, a `Location` and two cookies, and
 /// keeps what it was sent. `stop` ends it.
@@ -71,7 +72,7 @@ const Server = struct {
 };
 
 test "with manual_redirect the 3xx is the answer and nothing goes on" {
-    if (apple) return error.SkipZigTest;
+    if (apple or !bundled) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
@@ -120,6 +121,44 @@ test "with manual_redirect the 3xx is the answer and nothing goes on" {
             try std.testing.expect(std.mem.endsWith(u8, own.last[0..own.len], "secret-body"));
         }
     }
+}
+
+/// An app's sender: redirects "/from" elsewhere, waits on "/late", answers
+/// the rest.
+const Custom = struct {
+    var hops: usize = 0;
+    var cookies_elsewhere: bool = false;
+
+    fn send(gpa: std.mem.Allocator, io: Io, req: http.Request, answer: *http.Answer) anyerror!void {
+        hops += 1;
+        if (std.mem.endsWith(u8, req.url, "/late")) try io.sleep(.fromSeconds(30), .awake);
+        if (std.mem.endsWith(u8, req.url, "/from")) {
+            answer.status = 302;
+            return answer.addHeader(gpa, "Location", "http://elsewhere.invalid/to");
+        }
+        for (req.headers) |h| cookies_elsewhere = cookies_elsewhere or std.mem.eql(u8, h.name, "cookie");
+        answer.status = 200;
+        answer.body = try gpa.dupe(u8, "custom");
+    }
+};
+
+test "an app's sender sends each hop, under NanoUI's redirects and timeout" {
+    if (apple) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    http.sender = Custom.send;
+    defer http.sender = null;
+
+    var followed = http.send(gpa, .{ .url = "http://here.invalid/from", .headers = &.{.{ .name = "Cookie", .value = "c=3" }} });
+    defer followed.deinit();
+    try std.testing.expectEqualStrings("custom", followed.body());
+    try std.testing.expectEqualStrings("http://elsewhere.invalid/to", followed.url());
+    try std.testing.expectEqual(2, Custom.hops);
+    try std.testing.expect(!Custom.cookies_elsewhere);
+
+    var late = http.send(gpa, .{ .url = "http://here.invalid/late", .timeout = 1 });
+    defer late.deinit();
+    try std.testing.expectEqual(0, late.status());
+    try std.testing.expectEqualStrings("timed out", late.err());
 }
 
 /// Looks at the block a request's body was copied to as it is freed.
@@ -186,6 +225,7 @@ fn sendSecret(w: *BodyWatch, port: u16, expected: u16) !void {
 }
 
 test "the copy of a request's body is zeroed before it is freed" {
+    if (!bundled) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     var threaded: Io.Threaded = .init(gpa, .{});
     defer threaded.deinit();
