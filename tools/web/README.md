@@ -122,7 +122,9 @@ the DOM. A browser text field hosts IME composition at the Zig caret; commit
 inserts one UTF-8 operation into the focused Zig field. Copy, cut and paste
 use browser clipboard events in that field, with password selections omitted.
 A commit or paste is limited to 64 KiB. Browser preedit is displayed by the DOM
-field and is not sent to Zig until commit. Password fields use an `<input type=password>`.
+field and is not sent to Zig until commit. Password fields use an `<input type=password>` with
+`autocomplete="new-password"`, or `current-password` where the field's
+`purpose` says so.
 A pointer press or touch release over a text field focuses its DOM editor in
 the same event, which iOS requires before it shows the on-screen keyboard. A
 field that gets focus from Zig without a tap, such as a search field opened

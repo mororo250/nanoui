@@ -45,6 +45,7 @@ pub const Item = struct {
     progress_percent: ?u8 = null,
     /// The control accepts a secret, even when it has no keyboard focus.
     password: bool = false,
+    purpose: @import("textfield_options.zig").Purpose = .any,
     /// Publish inline controls in the same container as a custom text field.
     /// Describe the text on the field itself. Secure fields retain their entire subtree.
     expose_controls: bool = false,
@@ -208,15 +209,6 @@ pub fn state(c: *Context, id: u64, s: State) void {
     };
 }
 
-/// What a field says besides what `addA11y` takes; `from` is the item
-/// count before it.
-pub fn field(c: *Context, from: usize, password: bool, placeholder: []const u8) void {
-    for (c.a11y_items.items[from..]) |*it| {
-        it.password = password;
-        it.placeholder = c.alloc().dupe(u8, placeholder) catch "";
-    }
-}
-
 /// Box `index` as one element, labeled so (its text when `label` is
 /// empty); what is inside it is read as part of it. A container role
 /// (`holdsElements`: `.list`, `.listbox`) is the exception: its rows and tabs stay
@@ -268,6 +260,7 @@ pub const Element = struct {
     progress_percent: ?u8 = null,
     /// The control accepts a secret, even when it has no keyboard focus.
     password: bool = false,
+    purpose: @import("textfield_options.zig").Purpose = .any,
     hint: []const u8 = "",
     placeholder: []const u8 = "",
     /// Its visible part, in view points (clipped by scrolling parents).
@@ -462,7 +455,7 @@ pub fn tree(c: *Context, arena: std.mem.Allocator, out: *std.ArrayList(Element))
             // before it on the same line name it.
             var label = if (it.label.len > 0) it.label else if (it.role == .text_field or holds) "" else try textOf(c, arena, @intCast(i));
             if (label.len == 0 and !holds and !live and !unseen) label = takeCaption(out, vis);
-            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .hint = it.hint, .placeholder = it.placeholder, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search, .href = it.href });
+            try out.append(arena, .{ .id = it.id, .role = it.role, .label = label, .value = it.value, .progress_percent = it.progress_percent, .password = it.password, .purpose = it.purpose, .hint = it.hint, .placeholder = it.placeholder, .rect = vis, .selected = it.selected, .enabled = it.enabled, .adjustable = it.adjustable, .header = it.header, .level = it.level, .container = container, .controls = it.controls, .position = if (it.position > 0) it.position else place, .set_size = it.set_size, .expanded = it.expanded, .invalid = it.invalid, .modal = it.modal, .search = it.search, .href = it.href });
             // Only a published container is named: the rows of one clipped out
             // of view stand alone (or in the container around it).
             if (holds) containers[i] = it.id;

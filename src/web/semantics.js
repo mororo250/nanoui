@@ -177,7 +177,6 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
       // Zig's focus, or the DOM's before a frame has passed it on: the
       // events reach Zig in order, and it drops what is not its field's.
       const takes = () => focused?.id === id || document.activeElement === node;
-      node.autocomplete = password ? "current-password" : "off";
       node.spellcheck = false;
       // Corrections would rewrite text Zig already holds.
       node.setAttribute("autocapitalize", "off");
@@ -292,6 +291,13 @@ export function createSemantics(canvas, send, pickFile, hitAt) {
         node.box = item.rect;
         place(node, item.rect, at);
         if (isEditor(node)) {
+          // Said on every pass: another field can take this node's place. A
+          // masked field asks for a new password unless it says otherwise, so
+          // that a manager does not put the login password into a secret.
+          const autocomplete = !item.password ? "off" : item.purpose === "current_password" ? "current-password" : "new-password";
+          if (node.getAttribute("autocomplete") !== autocomplete) node.setAttribute("autocomplete", autocomplete);
+          if (item.purpose === "numeric") node.setAttribute("inputmode", "numeric");
+          else node.removeAttribute("inputmode");
           mirror(node, item, snapshot.focus);
           if (!item.placeholder) node.removeAttribute("placeholder");
           else if (node.placeholder !== item.placeholder) node.placeholder = item.placeholder;

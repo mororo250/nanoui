@@ -18,6 +18,7 @@ const Item = struct {
     enabled: bool,
     header: bool,
     password: bool,
+    purpose: ui.TextFieldPurpose,
     file_picker: ?@import("file_bridge.zig").Descriptor,
     /// Something is painted over part of it: its node must not take the pointer.
     covered: bool,
@@ -86,6 +87,7 @@ pub fn publish(s: *web.Surface) void {
         .enabled = el.enabled,
         .header = el.header,
         .password = el.password,
+        .purpose = el.purpose,
         // A disabled bound button keeps its request; its node ignores clicks.
         .file_picker = if (el.role == .button) s.files.descriptor(el.id) else null,
         .covered = (el.href.len > 0 or el.role == .button and s.files.buttons.contains(el.id)) and hits.covered(&s.ctx, el.id),

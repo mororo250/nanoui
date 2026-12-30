@@ -259,6 +259,7 @@ pub const badge = widgets.badge;
 pub const kbd = widgets.kbd;
 pub const textField = textfield.textField;
 pub const TextFieldOptions = textfield.Options;
+pub const TextFieldPurpose = @import("textfield_options.zig").Purpose;
 /// The box a text or a symbol takes, as layout sizes it, before the frame
 /// is laid out (`measure_text.zig`).
 pub const measureText = @import("measure_text.zig").measureText;

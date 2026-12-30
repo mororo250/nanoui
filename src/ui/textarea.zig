@@ -202,7 +202,7 @@ pub fn textArea(c: *Context, buffer: *tf.TextBuffer, opts: AreaOptions) tf.Resul
     var it = c.interact(i, .{ .focusable = true, .text = true });
     const a11y_index = c.a11y_items.items.len;
     c.addA11y(i, .text_field, opts.placeholder, buffer.text(), it.focused, true);
-    @import("access.zig").field(c, a11y_index, false, opts.placeholder);
+    @import("textfield_options.zig").describe(c, a11y_index, false, .any, opts.placeholder);
     if (it.hovered) {
         c.cursor_hand = false;
         c.cursor_text = true;

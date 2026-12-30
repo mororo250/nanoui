@@ -75,6 +75,29 @@ async function checkPopups(page) {
   assert.deepEqual(said, [['button', 'menu'], [null, null], ['combobox', 'listbox']]);
 }
 
+// What a password manager reads: a masked field asks for a new password unless
+// it is for the current one, also when a field takes another's node.
+async function checkPurpose(page) {
+  const said = await page.evaluate(async () => {
+    const { createSemantics } = await import('./semantics.js');
+    const canvas = document.createElement('canvas');
+    document.body.append(canvas);
+    const layer = createSemantics(canvas, () => {}, undefined, () => 1n);
+    const rect = { x: 0, y: 0, w: 80, h: 20 };
+    const publish = (password, purpose) => {
+      layer.publish(JSON.stringify({ items: [{ id: '1', role: 'text_field', enabled: true, password, purpose, rect }] }));
+      const node = layer.editorAt(1, 1);
+      return [node.getAttribute('autocomplete'), node.getAttribute('inputmode')];
+    };
+    const attributes = [publish(true, 'any'), publish(true, 'current_password'), publish(true, 'any'),
+      publish(false, 'numeric'), publish(false, 'any')];
+    layer.destroy();
+    canvas.remove();
+    return attributes;
+  });
+  assert.deepEqual(said, [['new-password', null], ['current-password', null], ['new-password', null], ['off', 'numeric'], ['off', null]]);
+}
+
 // A landmark holds its contents, and an empty or full field says its
 // placeholder until it has none.
 async function checkLandmark(page) {
@@ -176,6 +199,7 @@ export async function checkSemantics(browser, url, errors) {
     await checkAccents(context, page);
     await checkPlacement(page);
     await checkPopups(page);
+    await checkPurpose(page);
     await checkLandmark(page);
     await checkRegions(page);
     await password.focus();

@@ -1,7 +1,23 @@
 //! What a text field takes (`Options`) and what it reports (`Result`).
 const keymap = @import("keymap.zig");
 const types = @import("types.zig");
+const Context = @import("context.zig").Context;
 const Caret = @import("textfield_lines.zig").Caret;
+
+/// What a field is for, where the browser needs telling: a password manager
+/// fills the login password only into `current_password`, so a masked field
+/// that says nothing asks for a new one. `numeric` asks for a number pad.
+pub const Purpose = enum { any, current_password, numeric };
+
+/// What a field says to a screen reader or the browser besides what `addA11y`
+/// takes; `from` is the item count before it.
+pub fn describe(c: *Context, from: usize, password: bool, purpose: Purpose, placeholder: []const u8) void {
+    for (c.a11y_items.items[from..]) |*it| {
+        it.password = password;
+        it.purpose = purpose;
+        it.placeholder = c.alloc().dupe(u8, placeholder) catch "";
+    }
+}
 
 pub const Options = struct {
     /// Drawn in the empty field: an example or a hint ("Search…").
@@ -15,6 +31,8 @@ pub const Options = struct {
     mono: bool = false,
     /// Shows bullets instead of the text, and keeps it off the clipboard.
     password: bool = false,
+    /// Web only (`Purpose`).
+    purpose: Purpose = .any,
     /// Underlines misspelled words while it has the keyboard, and tells
     /// screen readers of them (checked on macOS). Off: for names, code and
     /// command lines. The context menu offers guesses either way.
