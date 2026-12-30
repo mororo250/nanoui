@@ -231,6 +231,10 @@ pub const Api4 = struct {
     gdk_event_get_position: *const fn (e: *Event, x: *f64, y: *f64) callconv(.c) c_int,
     gdk_event_get_modifier_state: *const fn (e: *Event) callconv(.c) c_uint,
     gdk_button_event_get_button: *const fn (e: *Event) callconv(.c) c_uint,
+    gdk_touch_event_get_emulating_pointer: *const fn (e: *Event) callconv(.c) c_int,
+    gtk_widget_get_native: *const fn (w: *Widget) callconv(.c) ?*Widget,
+    gtk_native_get_surface_transform: *const fn (native: *Widget, x: *f64, y: *f64) callconv(.c) void,
+    gtk_widget_compute_point: *const fn (w: *Widget, target: *Widget, point: *const Point, out: *Point) callconv(.c) c_int,
     gdk_toplevel_begin_move: *const fn (toplevel: *anyopaque, device: *anyopaque, button: c_int, x: f64, y: f64, time: u32) callconv(.c) void,
     gtk_widget_set_focusable: *const fn (w: *Widget, on: c_int) callconv(.c) void,
     gtk_widget_set_cursor_from_name: *const fn (w: *Widget, name: ?[*:0]const u8) callconv(.c) void,
@@ -241,7 +245,6 @@ pub const Api4 = struct {
     gtk_drawing_area_set_draw_func: *const fn (area: *Widget, func: DrawFn, data: ?*anyopaque, destroy: ?*anyopaque) callconv(.c) void,
     gtk_gesture_click_new: *const fn () callconv(.c) *anyopaque,
     gtk_gesture_single_set_button: *const fn (gesture: *anyopaque, button: c_uint) callconv(.c) void,
-    gtk_gesture_single_get_current_button: *const fn (gesture: *anyopaque) callconv(.c) c_uint,
     gtk_event_controller_motion_new: *const fn () callconv(.c) *anyopaque,
     gtk_event_controller_scroll_new: *const fn (flags: c_uint) callconv(.c) *anyopaque,
     gtk_event_controller_key_new: *const fn () callconv(.c) *anyopaque,
@@ -261,6 +264,9 @@ pub const Api4 = struct {
     gdk_clipboard_read_text_async: *const fn (cb: *anyopaque, cancel: ?*anyopaque, done: AsyncFn, data: ?*anyopaque) callconv(.c) void,
     gdk_clipboard_read_text_finish: *const fn (cb: *anyopaque, result: *anyopaque, err: ?*anyopaque) callconv(.c) ?[*:0]u8,
 };
+
+/// `graphene_point_t`.
+pub const Point = extern struct { x: f32, y: f32 };
 
 pub const DrawFn = *const fn (area: *Widget, cr: *anyopaque, width: c_int, height: c_int, data: ?*anyopaque) callconv(.c) void;
 pub const AsyncFn = *const fn (source: *anyopaque, result: *anyopaque, data: ?*anyopaque) callconv(.c) void;

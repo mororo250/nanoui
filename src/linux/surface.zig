@@ -47,6 +47,8 @@ pub const Surface = struct {
     scale: f32 = 1,
     last_frame_time: f64 = 0,
     start_time: f64,
+    /// GTK 4's count of the press it is about to deliver; 0 with none.
+    clicks: c_uint = 0,
     tick: c_uint = 0,
     /// The tick callback is wanted after this frame (`next_frame.after`).
     ticking: bool = false,

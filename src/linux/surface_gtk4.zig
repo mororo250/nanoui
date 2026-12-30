@@ -1,6 +1,6 @@
 //! The surface's GTK 4 side (issue #4): GTK 4 draws a drawing area through
-//! a draw function and sends input through event controllers (a click
-//! gesture, motion, scroll, keys, focus) instead of GTK 3's event
+//! a draw function and sends input through event controllers (raw button
+//! and touch events, motion, scroll, keys, focus) instead of GTK 3's event
 //! signals. The key controller offers each event to the IM first. Its
 //! commit and preedit signals go to ime.zig, and unhandled presses go to
 //! the same keyPress as GTK 3.
@@ -22,12 +22,18 @@ pub fn attachArea(s: *Surface) void {
         gtk.connect(area, "realize", @ptrCast(&onRealize), s);
     } else g4.gtk_drawing_area_set_draw_func(area, onDraw, s, null);
     gtk.connect(area, "resize", @ptrCast(&onResize), s);
+    // Only GTK's count of a double or triple click is read from the gesture:
+    // it follows one button, and a second one resets it, losing that press
+    // and both releases. In the capture phase, so that it counts a press
+    // before `onEvent` sees it.
     const click = g4.gtk_gesture_click_new();
-    // Every button: `surface.buttonDown` picks those a view hears of.
     g4.gtk_gesture_single_set_button(click, 0);
-    gtk.connect(click, "pressed", @ptrCast(&onPressed), s);
-    gtk.connect(click, "released", @ptrCast(&onReleased), s);
+    g4.gtk_event_controller_set_propagation_phase(click, 1);
+    gtk.connect(click, "pressed", @ptrCast(&onCounted), s);
     g4.gtk_widget_add_controller(area, click);
+    const raw = g4.gtk_event_controller_legacy_new();
+    gtk.connect(raw, "event", @ptrCast(&onEvent), s);
+    g4.gtk_widget_add_controller(area, raw);
     const motion = g4.gtk_event_controller_motion_new();
     gtk.connect(motion, "motion", @ptrCast(&onMotion), s);
     gtk.connect(motion, "leave", @ptrCast(&onLeave), s);
@@ -81,22 +87,56 @@ fn at(s: *Surface, controller: *anyopaque, x: f64, y: f64) void {
     s.pointerAt(x, y, gtk.v4api.gtk_event_controller_get_current_event_state(controller));
 }
 
-fn onPressed(gesture: *anyopaque, n_press: c_int, x: f64, y: f64, data: ?*anyopaque) callconv(.c) void {
-    const s = of(data);
-    gtk.api.gtk_widget_grab_focus(s.area);
-    at(s, gesture, x, y);
-    const g4 = &gtk.v4api;
-    // GTK 4 counts the clicks itself: a double click's second press says 2.
-    _ = surface.buttonDown(s, g4.gtk_gesture_single_get_current_button(gesture), g4.gtk_event_controller_get_current_event_state(gesture), .{
-        .count = @intCast(@max(1, n_press)),
-        .double = n_press > 0 and @mod(n_press, 2) == 0,
-    });
+fn onCounted(_: *anyopaque, n_press: c_int, _: f64, _: f64, data: ?*anyopaque) callconv(.c) void {
+    of(data).clicks = @intCast(@max(1, n_press));
 }
 
-fn onReleased(gesture: *anyopaque, _: c_int, x: f64, y: f64, data: ?*anyopaque) callconv(.c) void {
+/// The presses and releases of the mouse's buttons and of the first finger.
+/// Always lets the event go on.
+fn onEvent(_: *anyopaque, e: *gtk.Event, data: ?*anyopaque) callconv(.c) c_int {
     const s = of(data);
-    at(s, gesture, x, y);
-    _ = surface.buttonUp(s, gtk.v4api.gtk_gesture_single_get_current_button(gesture));
+    const g4 = &gtk.v4api;
+    // GDK_BUTTON_PRESS, _RELEASE, GDK_TOUCH_BEGIN and _END.
+    const down, const touch = switch (gtk.api.gdk_event_get_event_type(e)) {
+        2 => .{ true, false },
+        3 => .{ false, false },
+        17 => .{ true, true },
+        19 => .{ false, true },
+        else => return 0,
+    };
+    // A finger is the left button; further ones are not heard of.
+    if (touch and g4.gdk_touch_event_get_emulating_pointer(e) == 0) return 0;
+    const button = if (touch) 1 else g4.gdk_button_event_get_button(e);
+    const point = pointOf(s, e) orelse return 0;
+    if (down) gtk.api.gtk_widget_grab_focus(s.area);
+    const state = g4.gdk_event_get_modifier_state(e);
+    s.pointerAt(point.x, point.y, state);
+    if (!down) {
+        _ = surface.buttonUp(s, button);
+        return 0;
+    }
+    // None for a press the gesture did not take: a second button's.
+    const count = @max(1, s.clicks);
+    s.clicks = 0;
+    _ = surface.buttonDown(s, button, state, .{ .count = count, .double = count % 2 == 0 });
+    return 0;
+}
+
+/// Where `e` is in the area: GDK says where in the window's surface.
+fn pointOf(s: *Surface, e: *gtk.Event) ?gtk.Point {
+    const g4 = &gtk.v4api;
+    var x: f64 = 0;
+    var y: f64 = 0;
+    if (g4.gdk_event_get_position(e, &x, &y) == 0) return null;
+    const native = g4.gtk_widget_get_native(s.area) orelse return null;
+    // The window's shadow and border lie between the surface and its widget.
+    var left: f64 = 0;
+    var top: f64 = 0;
+    g4.gtk_native_get_surface_transform(native, &left, &top);
+    const in: gtk.Point = .{ .x = @floatCast(x - left), .y = @floatCast(y - top) };
+    var out: gtk.Point = .{ .x = 0, .y = 0 };
+    if (g4.gtk_widget_compute_point(native, s.area, &in, &out) == 0) return null;
+    return out;
 }
 
 fn onMotion(controller: *anyopaque, x: f64, y: f64, data: ?*anyopaque) callconv(.c) void {
