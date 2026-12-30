@@ -212,3 +212,22 @@ test "caret activity Vim blocks stay solid but disappear while inactive" {
         try testing.expect(t.ctx.frame_in == null);
     }
 }
+
+test "caret activity with blinking off stays solid and asks for no frames" {
+    for ([_]bool{ false, true }) |multiline| {
+        var s: Field = .{ .multiline = multiline };
+        defer s.text.deinit();
+        var t: ui.Tester = undefined;
+        try t.init(testing.allocator, .init(&s, Field.view), .{});
+        defer t.deinit();
+        t.ctx.input.caret_blink = false;
+        for ([_]f64{ 0, 0.5, 10.75 }) |time| {
+            at(&t, time);
+            try testing.expectEqual(@as(usize, 1), carets(&t));
+            try testing.expect(t.ctx.frame_in == null);
+        }
+        t.typeText("Synthetic draft");
+        try testing.expectEqual(@as(usize, 1), carets(&t));
+        try testing.expect(t.ctx.frame_in == null);
+    }
+}

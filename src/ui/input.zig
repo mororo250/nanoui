@@ -349,6 +349,8 @@ pub const Swipe = struct { owner: u64, at: types.Point, dx: f32 };
 pub const Input = struct {
     /// Persistent host activation, not an event edge. Inactive windows sleep.
     window_active: bool = true,
+    /// False keeps the caret solid: it asks for no frames. Persistent, too.
+    caret_blink: bool = true,
     mouse: types.Point = .{ .x = -1e6, .y = -1e6 },
     down: bool = false,
     /// The button went down / up in this event.

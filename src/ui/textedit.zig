@@ -135,7 +135,7 @@ pub fn updateCaretBlink(c: *Context, was_focused: bool, changed: bool, moved: bo
 }
 
 pub fn caretShown(c: *Context, e: *EditState, focused: bool, edited: bool, solid: bool) bool {
-    const f = e.blink.step(c.time, focused and c.input.window_active and c.window_focused, e.caret != e.anchor, solid or e.marked != null, edited);
+    const f = e.blink.step(c.time, focused and c.input.window_active and c.window_focused, e.caret != e.anchor, solid or e.marked != null or !c.input.caret_blink, edited);
     if (f.next) |wait| c.frameIn(wait);
     return f.visible;
 }
