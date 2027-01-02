@@ -8,7 +8,8 @@ memory (PSS) optimizations, targeting the software-rendered / headless Linux
 regressions measured against `rust + egui`:
 1. **Backend selection and GTK 4 native defaults (`src/linux/renderer.zig`)**:
    Enumerates 72 combinations of renderer, GPU, software hint, transparency
-   and user GSK override. Models the defaults requested at native startup.
+   and user GSK override. Models the defaults requested at native startup,
+   where a user's OpenGL `GSK_RENDERER` still leaves Vulkan off.
    Environment writes, GTK's final renderer and driver loading are outside
    this model.
 2. **Async Non-Blocking Portal Appearance (`src/linux/appearance.zig`)**:
@@ -134,22 +135,62 @@ def glRenderer : Gtk4 → Option String
   | .before4_20 => some "ngl"
   | .current => some "gl"
 
--- GTK 4 native startup rechecks GSK_RENDERER after App.create. The pair
--- gives the defaults for GSK_RENDERER and GDK_DISABLE, in that order.
-def gskDefaults (gtk : Gtk4) (d : RendererDecision) (current : UserGsk) : Option (String × String) :=
-  if current = .custom then none
-  else if d.setGskCairo then some ("cairo", "gl,vulkan")
-  else if d.backend = .gl then (glRenderer gtk).map (fun name => (name, "vulkan"))
-  else none
+-- GSK_RENDERER as native startup finds it. `openGl` is a name GTK takes for an
+-- OpenGL renderer (`gl`, `ngl` or `opengl`, in any case).
+inductive GskValue where | unset | openGl | other deriving DecidableEq, Repr
 
-theorem user_gsk_always_preserved (gtk : Gtk4) (d : RendererDecision) :
-    gskDefaults gtk d .custom = none := by rfl
+structure GskDefaults where
+  renderer : Option String
+  disable : Option String
+  deriving DecidableEq, Repr
+
+def noDefaults : GskDefaults := { renderer := none, disable := none }
+
+-- GTK 4 native startup rechecks GSK_RENDERER after App.create. The result
+-- gives the defaults for GSK_RENDERER and GDK_DISABLE. An existing
+-- GDK_DISABLE is kept by the environment write, which is not modeled.
+def gskDefaults (gtk : Gtk4) (d : RendererDecision) (current : GskValue) : GskDefaults :=
+  match current with
+  | .other => noDefaults
+  | .openGl =>
+    match d.backend with
+    | .gl => { renderer := none, disable := some "vulkan" }
+    | .cpu => noDefaults
+  | .unset =>
+    if d.setGskCairo then { renderer := some "cairo", disable := some "gl,vulkan" }
+    else if d.backend = .gl then
+      match glRenderer gtk with
+      | some name => { renderer := some name, disable := some "vulkan" }
+      | none => noDefaults
+    else noDefaults
+
+theorem user_gsk_never_replaced (gtk : Gtk4) (d : RendererDecision) (c : GskValue)
+    (h : c ≠ .unset) : (gskDefaults gtk d c).renderer = none := by
+  rcases d with ⟨backend, setCairo⟩
+  cases c with
+  | unset => exact absurd rfl h
+  | openGl => cases backend <;> rfl
+  | other => rfl
+
+theorem other_gsk_left_alone (gtk : Gtk4) (d : RendererDecision) :
+    gskDefaults gtk d .other = noDefaults := by rfl
+
+theorem user_opengl_disables_vulkan (gtk : Gtk4) (d : RendererDecision) :
+    (gskDefaults gtk d .openGl).disable =
+      match d.backend with
+      | .gl => some "vulkan"
+      | .cpu => none := by
+  rcases d with ⟨backend, setCairo⟩
+  cases backend <;> rfl
 
 theorem native_gsk_defaults (gtk : Gtk4) (i : RendererInput) (h : i.userGsk = .unset) :
     gskDefaults gtk (selectRenderer i) .unset =
       match (selectRenderer i).backend with
-      | .cpu => some ("cairo", "gl,vulkan")
-      | .gl => (glRenderer gtk).map (fun name => (name, "vulkan")) := by
+      | .cpu => { renderer := some "cairo", disable := some "gl,vulkan" }
+      | .gl =>
+        match glRenderer gtk with
+        | some name => { renderer := some name, disable := some "vulkan" }
+        | none => noDefaults := by
   rcases i with ⟨env, gpu, swHint, transparent, userGsk⟩
   simp only at h
   subst userGsk

@@ -54,6 +54,12 @@ test "only nanoui's own defaults leave the environment" {
     const left = std.mem.span(both.list);
     try testing.expectEqual(@as(usize, 3), left.len);
     for ([_][]const u8{ "HOME=/home/u", "GSK_RENDERER_X=1", "PATH=/bin" }, left) |want, got| try testing.expectEqualStrings(want, std.mem.span(got.?));
+    // Only GDK_DISABLE is nanoui's where the user chose an OpenGL renderer.
+    const chosen = try without(gpa, &env, &.{ "GDK_DISABLE=vulkan", null });
+    defer chosen.deinit(gpa);
+    const theirs = std.mem.span(chosen.list);
+    try testing.expectEqual(@as(usize, 4), theirs.len);
+    try testing.expectEqualStrings("GSK_RENDERER=gl", std.mem.span(theirs[1].?));
     // The user's own GDK_DISABLE, and a renderer the app chose since, go on.
     const all = try without(gpa, &env, &.{ "GSK_RENDERER=ngl", null });
     defer all.deinit(gpa);
@@ -107,4 +113,50 @@ test "a program the app opens gets neither of nanoui's GTK defaults" {
     defer gpa.free(text);
     try testing.expect(std.mem.indexOf(u8, text, "NANOUI_TEST_USERS=2") != null);
     try testing.expect(std.mem.indexOf(u8, text, "NANOUI_TEST_OWN_") == null);
+}
+
+/// Whether `list` has exactly this entry.
+fn lists(list: Environ, entry: []const u8) bool {
+    for (std.mem.span(list)) |e| if (std.mem.eql(u8, std.mem.span(e.?), entry)) return true;
+    return false;
+}
+
+test "a user's OpenGL renderer is passed on, and the GDK_DISABLE nanoui adds is not" {
+    const gpa = testing.allocator;
+    const renderer = @import("renderer.zig");
+    const names = [_][:0]const u8{ "GSK_RENDERER", "GDK_DISABLE" };
+    var before: [names.len]?[:0]u8 = @splat(null);
+    defer for (names, before) |name, value| {
+        if (value) |v| {
+            _ = setenv(name, v, 1);
+            gpa.free(v);
+        } else _ = unsetenv(name);
+    };
+    for (names, &before) |name, *value| {
+        if (std.c.getenv(name)) |v| value.* = try gpa.dupeSentinel(u8, std.mem.span(v), 0);
+    }
+    const saved = own;
+    defer own = saved;
+
+    own = .{ null, null };
+    _ = setenv("GSK_RENDERER", "gl", 1);
+    _ = unsetenv("GDK_DISABLE");
+    renderer.setGskDefaults(.gl, false, false);
+    try testing.expectEqualStrings("vulkan", std.mem.span(std.c.getenv("GDK_DISABLE").?));
+    {
+        const child = Child.init(gpa);
+        defer child.deinit(gpa);
+        try testing.expect(lists(child.list, "GSK_RENDERER=gl"));
+        try testing.expect(!lists(child.list, "GDK_DISABLE=vulkan"));
+    }
+
+    // The user's own GDK_DISABLE stays, here and in what the app opens.
+    own = .{ null, null };
+    _ = setenv("GDK_DISABLE", "dmabuf", 1);
+    renderer.setGskDefaults(.gl, false, false);
+    try testing.expectEqualStrings("dmabuf", std.mem.span(std.c.getenv("GDK_DISABLE").?));
+    const child = Child.init(gpa);
+    defer child.deinit(gpa);
+    try testing.expect(lists(child.list, "GSK_RENDERER=gl"));
+    try testing.expect(lists(child.list, "GDK_DISABLE=dmabuf"));
 }

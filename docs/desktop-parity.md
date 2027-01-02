@@ -192,9 +192,12 @@ When a native view starts GTK 4, nanoui defaults to `GSK_RENDERER=gl` and
 `GDK_DISABLE=vulkan` for OpenGL, or `cairo` and `gl,vulkan` for CPU rendering.
 From GTK 4.14 until 4.20, GTK's current OpenGL renderer is named `ngl`, so
 nanoui asks for that; before 4.14 it leaves OpenGL to GTK.
-Setting `GSK_RENDERER` before launch skips both process-wide defaults.
-An existing `GDK_DISABLE` is always preserved. Neither default is passed on to
-the programs that `shell.openUrl` and `shell.openPath` start.
+A `GSK_RENDERER` set before launch is never changed. Where it names an OpenGL
+renderer (`gl`, `ngl` or `opengl`) and the view draws with OpenGL, nanoui sets
+only `GDK_DISABLE=vulkan`; with any other value, or CPU rendering, it sets
+neither. GTK reads `GDK_DISABLE` from 4.16 and ignores it before.
+An existing `GDK_DISABLE` is always preserved. The defaults nanoui sets are not
+passed on to the programs that `shell.openUrl` and `shell.openPath` start.
 When a WebView starts GTK, nanoui leaves the choice to GTK.
 
 ## Widget-style windows on Linux

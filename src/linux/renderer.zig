@@ -2,6 +2,7 @@
 //! When a native window starts GTK 4, the GSK default is process-wide.
 //! Matching GL avoids Vulkan startup and GL/Vulkan interop on every native
 //! window. Snapshot blur also works with other renderers.
+//! A user's GSK_RENDERER stays; one that names OpenGL still leaves Vulkan off.
 //! `NanoUI.LinuxStartup` models the 72 inputs to decide and the defaults
 //! requested before GTK initialization. GTK chooses the actual renderer.
 const std = @import("std");
@@ -112,22 +113,38 @@ pub fn hasHardwareGpu(io: std.Io) bool {
 
 extern "c" fn setenv(name: [*:0]const u8, value: [*:0]const u8, overwrite: c_int) c_int;
 
-/// `NAME=value`, as an environment lists them.
-const GskDefaults = struct { renderer: [:0]const u8, disable: [:0]const u8 };
+/// `NAME=value`, as an environment lists them. A null `renderer` leaves
+/// GSK_RENDERER as it is.
+const GskDefaults = struct { renderer: ?[:0]const u8 = null, disable: [:0]const u8 };
 
 /// GSK's name for the OpenGL renderer that is current in each GTK 4: "gl" was
 /// an older renderer until GTK 4.18, which removed it, and GTK 4.20 gave its
 /// name to the one that had been "ngl". Before GTK 4.14 the older one is the
 /// only choice and GTK's own, so nanoui asks for none.
-const GlRenderer = enum { unnamed, ngl, gl };
+pub const GlRenderer = enum { unnamed, ngl, gl };
 
 fn glRenderer() GlRenderer {
     if (gtk.atLeast4(20)) return .gl;
     return if (gtk.atLeast4(14)) .ngl else .unnamed;
 }
 
-fn gskDefaults(gl: GlRenderer, cpu_only: bool, set_gsk_cairo: bool, user_gsk_set: bool) ?GskDefaults {
-    if (user_gsk_set) return null;
+/// Whether some GTK 4 takes this GSK_RENDERER for an OpenGL renderer. GTK
+/// ignores case. "ngl" means nothing before GTK 4.14, which ignores the
+/// GDK_DISABLE below as well (GTK 4.16 brought it).
+fn namesOpenGl(value: []const u8) bool {
+    for ([_][]const u8{ "gl", "ngl", "opengl" }) |name| {
+        if (std.ascii.eqlIgnoreCase(value, name)) return true;
+    }
+    return false;
+}
+
+/// `user_gsk` is the GSK_RENDERER the environment already has.
+fn gskDefaults(gl: GlRenderer, cpu_only: bool, set_gsk_cairo: bool, user_gsk: ?[]const u8) ?GskDefaults {
+    if (user_gsk) |value| {
+        // GTK 4 starts Vulkan too, which an OpenGL app then never uses.
+        if (cpu_only or !namesOpenGl(value)) return null;
+        return .{ .disable = "GDK_DISABLE=vulkan" };
+    }
     if (set_gsk_cairo) return .{ .renderer = "GSK_RENDERER=cairo", .disable = "GDK_DISABLE=gl,vulkan" };
     if (cpu_only) return null;
     return switch (gl) {
@@ -141,8 +158,14 @@ fn gskDefaults(gl: GlRenderer, cpu_only: bool, set_gsk_cairo: bool, user_gsk_set
 /// Both defaults leave existing environment values alone. GTK is loaded, for
 /// its version, and not started yet.
 pub fn configureGsk(cpu_only: bool, set_gsk_cairo: bool) void {
-    const defaults = gskDefaults(glRenderer(), cpu_only, set_gsk_cairo, std.c.getenv("GSK_RENDERER") != null) orelse return;
-    setDefault("GSK_RENDERER", defaults.renderer);
+    setGskDefaults(glRenderer(), cpu_only, set_gsk_cairo);
+}
+
+/// `configureGsk` for a GTK whose OpenGL renderer is `gl`.
+pub fn setGskDefaults(gl: GlRenderer, cpu_only: bool, set_gsk_cairo: bool) void {
+    const user_gsk = if (std.c.getenv("GSK_RENDERER")) |value| std.mem.span(value) else null;
+    const defaults = gskDefaults(gl, cpu_only, set_gsk_cairo, user_gsk) orelse return;
+    if (defaults.renderer) |entry| setDefault("GSK_RENDERER", entry);
     setDefault("GDK_DISABLE", defaults.disable);
 }
 
@@ -152,9 +175,24 @@ fn setDefault(comptime name: [:0]const u8, entry: [:0]const u8) void {
 }
 
 test "each GTK 4 gets the name its current OpenGL renderer has" {
-    try std.testing.expect(gskDefaults(.unnamed, false, false, false) == null);
-    try std.testing.expectEqualStrings("GSK_RENDERER=ngl", gskDefaults(.ngl, false, false, false).?.renderer);
-    try std.testing.expectEqualStrings("GSK_RENDERER=gl", gskDefaults(.gl, false, false, false).?.renderer);
+    try std.testing.expect(gskDefaults(.unnamed, false, false, null) == null);
+    try std.testing.expectEqualStrings("GSK_RENDERER=ngl", gskDefaults(.ngl, false, false, null).?.renderer.?);
+    try std.testing.expectEqualStrings("GSK_RENDERER=gl", gskDefaults(.gl, false, false, null).?.renderer.?);
+}
+
+test "a user's OpenGL GSK_RENDERER only leaves Vulkan off" {
+    for (std.enums.values(GlRenderer)) |gl| {
+        for ([_][]const u8{ "gl", "ngl", "opengl", "GL", "Ngl" }) |value| {
+            const defaults = gskDefaults(gl, false, false, value).?;
+            try std.testing.expect(defaults.renderer == null);
+            try std.testing.expectEqualStrings("GDK_DISABLE=vulkan", defaults.disable);
+            try std.testing.expect(gskDefaults(gl, true, false, value) == null);
+        }
+        for ([_][]const u8{ "vulkan", "cairo", "broadway", "help", "", "gles", "gl ", "gl,vulkan" }) |value| {
+            try std.testing.expect(gskDefaults(gl, false, false, value) == null);
+            try std.testing.expect(gskDefaults(gl, true, false, value) == null);
+        }
+    }
 }
 
 test "parseEnv maps cpu, gl and auto" {
@@ -190,6 +228,8 @@ test "decide satisfies all 72 Lean model invariants" {
     const hints = [_]bool{ false, true };
     const trans_modes = [_]Trans{ .none, .alpha, .shape };
     const gsks = [_]bool{ false, true };
+    // GSK_RENDERER as native startup finds it: unset, OpenGL's, another.
+    const values = [_]?[]const u8{ null, "gl", "cairo" };
 
     var count: usize = 0;
     for (envs) |env| {
@@ -208,15 +248,23 @@ test "decide satisfies all 72 Lean model invariants" {
                         if (user_gsk) try std.testing.expect(!d.set_gsk_cairo);
                         if (d.backend == .gl) try std.testing.expect(!d.set_gsk_cairo);
                         for (std.enums.values(GlRenderer)) |gl| {
-                            const defaults = gskDefaults(gl, d.backend == .cpu, d.set_gsk_cairo, user_gsk);
-                            if (user_gsk or (d.backend == .gl and gl == .unnamed)) {
-                                try std.testing.expect(defaults == null);
-                            } else if (d.backend == .cpu) {
-                                try std.testing.expectEqualStrings("GSK_RENDERER=cairo", defaults.?.renderer);
-                                try std.testing.expectEqualStrings("GDK_DISABLE=gl,vulkan", defaults.?.disable);
-                            } else {
-                                try std.testing.expectEqualStrings(@tagName(gl), defaults.?.renderer["GSK_RENDERER=".len..]);
-                                try std.testing.expectEqualStrings("GDK_DISABLE=vulkan", defaults.?.disable);
+                            for (values) |value| {
+                                if (user_gsk != (value != null)) continue;
+                                const defaults = gskDefaults(gl, d.backend == .cpu, d.set_gsk_cairo, value);
+                                if (value) |name| {
+                                    if (d.backend == .gl and std.mem.eql(u8, name, "gl")) {
+                                        try std.testing.expect(defaults.?.renderer == null);
+                                        try std.testing.expectEqualStrings("GDK_DISABLE=vulkan", defaults.?.disable);
+                                    } else try std.testing.expect(defaults == null);
+                                } else if (d.backend == .gl and gl == .unnamed) {
+                                    try std.testing.expect(defaults == null);
+                                } else if (d.backend == .cpu) {
+                                    try std.testing.expectEqualStrings("GSK_RENDERER=cairo", defaults.?.renderer.?);
+                                    try std.testing.expectEqualStrings("GDK_DISABLE=gl,vulkan", defaults.?.disable);
+                                } else {
+                                    try std.testing.expectEqualStrings(@tagName(gl), defaults.?.renderer.?["GSK_RENDERER=".len..]);
+                                    try std.testing.expectEqualStrings("GDK_DISABLE=vulkan", defaults.?.disable);
+                                }
                             }
                         }
                     }
