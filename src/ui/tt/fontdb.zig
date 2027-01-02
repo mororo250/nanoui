@@ -377,9 +377,12 @@ pub const Db = struct {
         // Untouched pages of an anonymous mapping cost nothing: read a 4 KB
         // initial window (sufficient for single-face SFNT directories and most
         // early metadata tables) and expand to 64 KB only for TTC collections
-        // or unusually large table directories.
-        const data = std.heap.page_allocator.alloc(u8, @intCast(len)) catch return;
-        defer std.heap.page_allocator.free(data);
+        // or unusually large table directories. Raw: `alloc` and `free` fill
+        // the whole buffer in safe builds, touching every page. Bytes not read
+        // from the file are zero.
+        const raw = std.heap.page_allocator.rawAlloc(@intCast(len), .@"1", @returnAddress()) orelse return;
+        defer std.heap.page_allocator.rawFree(raw[0..@intCast(len)], .@"1", @returnAddress());
+        const data = raw[0..@intCast(len)];
         var header_len: usize = @min(len, 4096);
         _ = file.readPositionalAll(db.io, data[0..header_len], 0) catch return;
         const is_ttc = header_len >= 4 and std.mem.eql(u8, data[0..4], "ttcf");
